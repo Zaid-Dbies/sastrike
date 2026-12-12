@@ -1,0 +1,29 @@
+rules:
+  - id: sastrike.javascript.code-injection.eval-of-location
+    mode: taint
+    message: >-
+      A value derived from the URL (location.hash/search/href, document.URL, window.name) is passed
+      to eval() (or the Function constructor), letting an attacker execute arbitrary JavaScript in
+      the page just by getting the victim to open a crafted link. Never eval() URL-derived data;
+      parse it as data (e.g. JSON.parse with validation) instead.
+    severity: ERROR
+    languages: [javascript]
+    metadata:
+      category: security
+      cwe: ["CWE-95: Improper Neutralization of Directives in Dynamically Evaluated Code (Eval Injection)"]
+      owasp: ["A03:2021"]
+      confidence: HIGH
+      likelihood: MEDIUM
+      impact: HIGH
+      references:
+        - https://cwe.mitre.org/data/definitions/95.html
+      technology: [javascript]
+    pattern-sources:
+      - pattern: location.hash
+      - pattern: location.search
+      - pattern: location.href
+      - pattern: document.URL
+      - pattern: window.name
+    pattern-sinks:
+      - pattern: eval(...)
+      - pattern: new Function(...)

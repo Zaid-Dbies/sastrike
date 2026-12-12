@@ -1,0 +1,2 @@
+[2024-01-01 00:00:00] local.INFO: fixture log line, nothing sensitive here.
+[2024-01-01 00:00:01] local.ERROR: another fixture log line.

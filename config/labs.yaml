@@ -1,0 +1,13 @@
+juice:
+  image: "bkimminich/juice-shop:v17.1.1"   # replace with @sha256:... digest on first pull
+  container_port: 3000
+  host_port: 3000
+  accounts:
+    user_a: "user-a@sastrike.test"
+    admin: "admin@sastrike.test"
+
+# Before trusting a grade against this lab, pin the image to its content digest:
+#   docker pull bkimminich/juice-shop:v17.1.1
+#   docker inspect --format '{{index .RepoDigests 0}}' bkimminich/juice-shop:v17.1.1
+# then paste the resulting "bkimminich/juice-shop@sha256:..." into `image` above.
+# This pinning happens at the first real lab run, not in tests.

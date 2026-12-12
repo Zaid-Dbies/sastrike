@@ -1,0 +1,13 @@
+# Provenance for sarif-schema-2.1.0.json (vendored, Apache/OASIS licensed)
+#
+# Downloaded from:
+#   https://docs.oasis-open.org/sarif/sarif/v2.1.0/cs01/schemas/sarif-schema-2.1.0.json
+#
+# sha256 (of the file as vendored here):
+#   19d4d5ecd39e7b8a0b4f737f4fa2e9d330edbf129ff0e8b5fa5ebcaa3b358ad9
+#
+# The document's own internal `$id` field points at the "os" (final OASIS Standard) mirror,
+# https://raw.githubusercontent.com/oasis-tcs/sarif-spec/master/Schemata/sarif-schema-2.1.0.json,
+# which is the conventional `$schema` value opengrep itself emits and the one Sastrike uses in
+# `engine/sarif.py::SARIF_SCHEMA_URL` for exported documents. The schema content (cs01 vs os) is
+# identical for SARIF 2.1.0 validation purposes; only the self-referential $id URL text differs.

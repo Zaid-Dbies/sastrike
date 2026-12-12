@@ -1,0 +1,30 @@
+rules:
+  - id: sastrike.laravel.info-leak.exception-message-in-response
+    message: >-
+      A caught exception's message ($e->getMessage()) is returned directly in the HTTP response.
+      For a QueryException in particular this includes the failed SQL statement and its bound
+      values; more generally it leaks internal implementation details (file paths, class names,
+      third-party error text) to the client. Log the full exception server-side and return a
+      generic, non-identifying error message to the caller.
+    severity: WARNING
+    languages: [php]
+    metadata:
+      category: security
+      cwe: ["CWE-209: Generation of Error Message Containing Sensitive Information"]
+      owasp: ["A05:2021"]
+      confidence: HIGH
+      likelihood: MEDIUM
+      impact: MEDIUM
+      references:
+        - https://cwe.mitre.org/data/definitions/209.html
+      technology: [laravel]
+    patterns:
+      - pattern-either:
+          - pattern: response()->json([..., $KEY => $e->getMessage(), ...], ...)
+          - pattern: response($e->getMessage(), ...)
+      - pattern-inside: |
+          try {
+            ...
+          } catch ($EXC_TYPE $e) {
+            ...
+          }

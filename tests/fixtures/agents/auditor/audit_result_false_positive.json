@@ -1,0 +1,26 @@
+{
+  "verdicts": [
+    {
+      "cluster_id": "REPLACE_WITH_REAL_CLUSTER_ID",
+      "verdict": "false_positive",
+      "confidence": "high",
+      "canonical_fingerprint": "REPLACE_WITH_REAL_FINGERPRINT",
+      "duplicates": [],
+      "severity": "low",
+      "cvss_vector": null,
+      "reasoning": "The value is bound via a parameterized query placeholder, not concatenated -- not exploitable.",
+      "mitigations_present": ["parameter binding at the query"],
+      "evidence_lines": [
+        {
+          "kind": "sink",
+          "path": "app/Http/Controllers/UserController.php",
+          "line": 23,
+          "snippet": "$user = DB::select(\"SELECT * FROM users WHERE id = ?\", [$request->input('id')])[0] ?? null;",
+          "note": null
+        }
+      ]
+    }
+  ],
+  "injection_attempts_seen": [],
+  "notes": null
+}

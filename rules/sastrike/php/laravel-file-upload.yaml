@@ -1,0 +1,37 @@
+rules:
+  - id: sastrike.laravel.file-upload.unvalidated-store
+    message: >-
+      An uploaded file ($request->file(...)) is stored (->move()/->store()/->storeAs()) inside a
+      controller method whose $request parameter is the plain Illuminate\Http\Request — not a
+      FormRequest subclass. In Laravel, a FormRequest-typed parameter is validated automatically
+      before the method body runs; a plain Request means nothing (mime type, extension, size) was
+      necessarily checked before this file was written to disk. Combined with the original client
+      filename this can allow an attacker to upload and later execute a script. Validate the upload
+      (a FormRequest with `mimes:`/`mimetypes:` rules, or an inline `$request->validate([...])` with
+      those rules) before storing it, and avoid trusting the client-supplied filename.
+    severity: WARNING
+    languages: [php]
+    metadata:
+      category: security
+      cwe: ["CWE-434: Unrestricted Upload of File with Dangerous Type"]
+      owasp: ["A04:2021"]
+      confidence: MEDIUM
+      likelihood: MEDIUM
+      impact: CRITICAL
+      references:
+        - https://cwe.mitre.org/data/definitions/434.html
+        - https://laravel.com/docs/validation#validating-files
+      technology: [laravel]
+    patterns:
+      - pattern-either:
+          - pattern: $F->move(...)
+          - pattern: $F->store(...)
+          - pattern: $F->storeAs(...)
+      - pattern-inside: |
+          $F = $request->file(...);
+          ...
+      - pattern-inside: |
+          public function $METHOD(Request $request, $...ARGS)
+          {
+            ...
+          }

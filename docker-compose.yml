@@ -1,0 +1,35 @@
+# Sastrike on your own computer:
+#
+#     docker compose up
+#
+# Then open http://127.0.0.1:8765 . The first start prints a one-time link for creating your account;
+# read it with `docker compose logs sastrike`.
+#
+# Everything Sastrike keeps (your account, the API key, uploads, scans, your decisions) lives in the
+# `sastrike-data` volume, so it survives updates. `docker compose down -v` deletes it.
+
+services:
+  sastrike:
+    build: .
+    image: sastrike:local
+    # Reachable from this computer only. Do not change this to 0.0.0.0 or drop the address: the web UI
+    # is built for one person on one machine, not for a network.
+    ports:
+      - "127.0.0.1:${SASTRIKE_PORT:-8765}:8765"
+    environment:
+      # Another port on your computer: SASTRIKE_PORT=9000 docker compose up
+      SASTRIKE_PUBLIC_PORT: "${SASTRIKE_PORT:-8765}"
+    volumes:
+      - sastrike-data:/data
+      # To scan a folder without zipping it, mount it read-only under /home/sastrike/projects and type
+      # that path on the New scan screen:
+      # - ~/code/my-project:/home/sastrike/projects/my-project:ro
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+    stop_grace_period: 30s
+
+volumes:
+  sastrike-data:

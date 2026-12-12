@@ -1,0 +1,12 @@
+# Per-target overrides. Keyed by the target folder's basename (or an absolute path). Anything not set
+# here falls back to config/sastrike.yaml. Budgets are per run.
+#
+# Example:
+#
+# targets:
+#   my-app:
+#     budget_usd: 25.00         # a bigger budget for a bigger codebase
+#     scan_mode: auto           # auto = incremental once a baseline exists, full before that
+#     exclude:
+#       - {pattern: "resources/**", reason: user-exclude}
+targets: {}

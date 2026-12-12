@@ -1,0 +1,32 @@
+rules:
+  - id: sastrike.laravel.xxe.libxml-entity-substitution-enabled
+    message: >-
+      XML is parsed with external entity substitution enabled (LIBXML_NOENT and/or LIBXML_DTDLOAD),
+      or with libxml's entity loader explicitly re-enabled. A DOCTYPE declaring a file:// or http://
+      entity in the parsed XML is then expanded, allowing local file disclosure or SSRF (XXE). Parse
+      untrusted XML without these flags, and reject any payload containing a DOCTYPE/ENTITY
+      declaration before parsing.
+    severity: ERROR
+    languages: [php]
+    metadata:
+      category: security
+      cwe: ["CWE-611: Improper Restriction of XML External Entity Reference"]
+      owasp: ["A05:2021"]
+      confidence: HIGH
+      likelihood: MEDIUM
+      impact: CRITICAL
+      references:
+        - https://cwe.mitre.org/data/definitions/611.html
+        - https://www.php.net/manual/en/libxml.constants.php
+      technology: [laravel, php]
+    pattern-either:
+      - pattern: simplexml_load_string($X, ..., LIBXML_NOENT, ...)
+      - pattern: simplexml_load_string($X, ..., LIBXML_DTDLOAD, ...)
+      - pattern: simplexml_load_file($X, ..., LIBXML_NOENT, ...)
+      - pattern: simplexml_load_file($X, ..., LIBXML_DTDLOAD, ...)
+      - pattern: $DOM->loadXML($X, ..., LIBXML_NOENT, ...)
+      - pattern: $DOM->loadXML($X, ..., LIBXML_DTDLOAD, ...)
+      - pattern: $DOM->load($X, ..., LIBXML_NOENT, ...)
+      - pattern: $DOM->load($X, ..., LIBXML_DTDLOAD, ...)
+      - pattern: libxml_disable_entity_loader(false)
+      - pattern: new SimpleXMLElement($X, LIBXML_NOENT, ...)

@@ -1,0 +1,31 @@
+rules:
+  - id: sastrike.python.command-injection.subprocess-request-input
+    mode: taint
+    message: >-
+      Request-controlled input reaches subprocess.run/call/Popen or os.system, allowing OS command
+      injection (especially dangerous combined with shell=True, but risky even without it if the
+      input becomes part of an argv string built with string formatting). Use an argv list with
+      shell=False and never interpolate request data into a shell command string.
+    severity: ERROR
+    languages: [python]
+    metadata:
+      category: security
+      cwe: ["CWE-78: OS Command Injection"]
+      owasp: ["A03:2021"]
+      confidence: HIGH
+      likelihood: HIGH
+      impact: HIGH
+      references:
+        - https://cwe.mitre.org/data/definitions/78.html
+      technology: [flask, django]
+    pattern-sources:
+      - pattern: request.args.get(...)
+      - pattern: request.form.get(...)
+      - pattern: request.values.get(...)
+      - pattern: request.GET.get(...)
+      - pattern: request.POST.get(...)
+    pattern-sinks:
+      - pattern: subprocess.run(...)
+      - pattern: subprocess.call(...)
+      - pattern: subprocess.Popen(...)
+      - pattern: os.system(...)

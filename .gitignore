@@ -1,0 +1,30 @@
+.venv/
+__pycache__/
+*.pyc
+.env
+runs/
+/kb/
+/live/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+.DS_Store
+
+# Code you scan goes in targets/ and stays on your machine
+/targets/*
+!/targets/README.md
+
+# Sample files under tests/fixtures that the rules above would otherwise hide
+!/tests/fixtures/sample-polyglot/.venv/
+!/tests/fixtures/sample-polyglot/frontend/dist/
+
+# Secret-shaped sample files: written by tests/conftest.py when the tests start
+/tests/fixtures/sample-polyglot/.env
+/tests/fixtures/sample-polyglot/keys/server.pem
+/tests/fixtures/sample-polyglot/app/Http/Controllers/UserController.php
+/tests/fixtures/canary_repo/server.pem
+/tests/fixtures/php/sample-polyglot.dump.jsonl
+/tests/fixtures/agents/auditor/audit_result_true_positive.json
+/tests/fixtures/sample-polyglot/config/services.php
+!/tests/fixtures/canary_repo/.env

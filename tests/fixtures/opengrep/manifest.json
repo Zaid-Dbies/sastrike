@@ -1,0 +1,132 @@
+{
+  "sastrike.javascript.code-injection.eval-of-location": {
+    "fixture": "tests/fixtures/opengrep/eval-of-location.js",
+    "language": "javascript",
+    "yaml": "rules/sastrike/javascript/eval-of-location.yaml"
+  },
+  "sastrike.javascript.open-redirect.express-redirect-query": {
+    "fixture": "tests/fixtures/opengrep/express-redirect-query.js",
+    "language": "javascript",
+    "yaml": "rules/sastrike/javascript/express-redirect-query.yaml"
+  },
+  "sastrike.javascript.xss.dangerously-set-inner-html": {
+    "fixture": "tests/fixtures/opengrep/dangerously-set-inner-html.jsx",
+    "language": "javascript",
+    "yaml": "rules/sastrike/javascript/react-dangerously-set-inner-html.yaml"
+  },
+  "sastrike.javascript.xss.javascript-url-href": {
+    "fixture": "tests/fixtures/opengrep/javascript-url-href.jsx",
+    "language": "javascript",
+    "yaml": "rules/sastrike/javascript/react-javascript-url-href.yaml"
+  },
+  "sastrike.laravel.authz.without-middleware": {
+    "fixture": "tests/fixtures/opengrep/without-middleware.php",
+    "language": "php",
+    "yaml": "rules/sastrike/php/laravel-authz.yaml"
+  },
+  "sastrike.laravel.command-injection.exec-family": {
+    "fixture": "tests/fixtures/opengrep/exec-family.php",
+    "language": "php",
+    "yaml": "rules/sastrike/php/laravel-command-injection.yaml"
+  },
+  "sastrike.laravel.config.debug-true": {
+    "fixture": "tests/fixtures/opengrep/debug-true.php",
+    "language": "php",
+    "yaml": "rules/sastrike/php/laravel-debug.yaml"
+  },
+  "sastrike.laravel.csrf.except-route": {
+    "fixture": "tests/fixtures/opengrep/except-route.php",
+    "language": "php",
+    "yaml": "rules/sastrike/php/laravel-csrf.yaml"
+  },
+  "sastrike.laravel.csrf.validate-csrf-tokens-except": {
+    "fixture": "tests/fixtures/opengrep/bootstrap/app.php",
+    "language": "php",
+    "yaml": "rules/sastrike/php/laravel-csrf.yaml"
+  },
+  "sastrike.laravel.debug-leak.dump-functions-in-app-code": {
+    "fixture": "tests/fixtures/opengrep/app/DumpFunctionsSample.php",
+    "language": "php",
+    "yaml": "rules/sastrike/php/laravel-debug-leak.yaml"
+  },
+  "sastrike.laravel.deserialization.unserialize-tainted": {
+    "fixture": "tests/fixtures/opengrep/unserialize-tainted.php",
+    "language": "php",
+    "yaml": "rules/sastrike/php/laravel-deserialization.yaml"
+  },
+  "sastrike.laravel.file-upload.unvalidated-store": {
+    "fixture": "tests/fixtures/opengrep/unvalidated-store.php",
+    "language": "php",
+    "yaml": "rules/sastrike/php/laravel-file-upload.yaml"
+  },
+  "sastrike.laravel.info-leak.exception-message-in-response": {
+    "fixture": "tests/fixtures/opengrep/exception-message-in-response.php",
+    "language": "php",
+    "yaml": "rules/sastrike/php/laravel-info-leak.yaml"
+  },
+  "sastrike.laravel.mass-assignment.create-with-all": {
+    "fixture": "tests/fixtures/opengrep/create-with-all.php",
+    "language": "php",
+    "yaml": "rules/sastrike/php/laravel-mass-assignment.yaml"
+  },
+  "sastrike.laravel.mass-assignment.fill-with-all": {
+    "fixture": "tests/fixtures/opengrep/fill-with-all.php",
+    "language": "php",
+    "yaml": "rules/sastrike/php/laravel-mass-assignment.yaml"
+  },
+  "sastrike.laravel.mass-assignment.guarded-or-fillable-wildcard": {
+    "fixture": "tests/fixtures/opengrep/guarded-or-fillable-wildcard.php",
+    "language": "php",
+    "yaml": "rules/sastrike/php/laravel-mass-assignment.yaml"
+  },
+  "sastrike.laravel.open-redirect.redirect-to": {
+    "fixture": "tests/fixtures/opengrep/redirect-to.php",
+    "language": "php",
+    "yaml": "rules/sastrike/php/laravel-open-redirect.yaml"
+  },
+  "sastrike.laravel.path-traversal.storage-file-ops": {
+    "fixture": "tests/fixtures/opengrep/storage-file-ops.php",
+    "language": "php",
+    "yaml": "rules/sastrike/php/laravel-path-traversal.yaml"
+  },
+  "sastrike.laravel.sqli.raw-query": {
+    "fixture": "tests/fixtures/opengrep/raw-query.php",
+    "language": "php",
+    "yaml": "rules/sastrike/php/laravel-sqli.yaml"
+  },
+  "sastrike.laravel.ssrf.http-client": {
+    "fixture": "tests/fixtures/opengrep/http-client.php",
+    "language": "php",
+    "yaml": "rules/sastrike/php/laravel-ssrf.yaml"
+  },
+  "sastrike.laravel.xxe.libxml-entity-substitution-enabled": {
+    "fixture": "tests/fixtures/opengrep/libxml-entity-substitution-enabled.php",
+    "language": "php",
+    "yaml": "rules/sastrike/php/laravel-xxe.yaml"
+  },
+  "sastrike.laravel.xss.blade-raw-echo": {
+    "fixture": "tests/fixtures/opengrep/blade-raw-echo.blade.php",
+    "language": "php",
+    "yaml": "rules/sastrike/php/laravel-xss.yaml"
+  },
+  "sastrike.python.command-injection.subprocess-request-input": {
+    "fixture": "tests/fixtures/opengrep/subprocess-request-input.py",
+    "language": "python",
+    "yaml": "rules/sastrike/python/subprocess-request-input.yaml"
+  },
+  "sastrike.python.open-redirect.flask-redirect-args": {
+    "fixture": "tests/fixtures/opengrep/flask-redirect-args.py",
+    "language": "python",
+    "yaml": "rules/sastrike/python/flask-redirect-args.yaml"
+  },
+  "sastrike.python.sqli.cursor-execute-fstring": {
+    "fixture": "tests/fixtures/opengrep/cursor-execute-fstring.py",
+    "language": "python",
+    "yaml": "rules/sastrike/python/cursor-execute-fstring.yaml"
+  },
+  "sastrike.python.ssti.render-template-string-request": {
+    "fixture": "tests/fixtures/opengrep/render-template-string-request.py",
+    "language": "python",
+    "yaml": "rules/sastrike/python/render-template-string-request.yaml"
+  }
+}

@@ -1,0 +1,39 @@
+# Tiny GROUND-TRUTH.yaml-shaped fixture for eval harness/score/importer tests — not a real target.
+version: 1
+target: mini-target
+generated_for: "eval harness/importer unit tests"
+
+entries:
+  - id: T-001
+    is_vulnerable: true
+    category: sqli
+    cwe: CWE-89
+    file: src/app.py
+    lines: [10, 12]
+    expected_severity: high
+    title: "SQL injection example"
+
+  - id: T-002
+    is_vulnerable: true
+    category: idor
+    cwe: CWE-639
+    file: src/routes.py
+    lines: [5, 5]
+    also_accept:
+      - {file: src/handlers.py, lines: [20, 25]}
+    expected_severity: high
+    title: "IDOR example (also reportable at the handler)"
+
+  - id: T-003
+    is_vulnerable: false
+    category: sqli
+    cwe: CWE-89
+    file: src/app.py
+    lines: [30, 32]
+    expected_severity: low
+    title: "Parameterized query (decoy — not vulnerable)"
+
+summary:
+  total_entries: 3
+  vulnerabilities: 2
+  decoys: 1

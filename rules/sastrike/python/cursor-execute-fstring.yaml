@@ -1,0 +1,31 @@
+rules:
+  - id: sastrike.python.sqli.cursor-execute-fstring
+    mode: taint
+    message: >-
+      Request-controlled input is formatted directly into a SQL string (f-string/concatenation/%
+      formatting) passed to cursor.execute()/executescript(), allowing SQL injection. Use
+      parameterized queries (pass values as the second argument to execute()) instead of building
+      the SQL string by hand.
+    severity: ERROR
+    languages: [python]
+    metadata:
+      category: security
+      cwe: ["CWE-89: SQL Injection"]
+      owasp: ["A03:2021"]
+      confidence: HIGH
+      likelihood: HIGH
+      impact: HIGH
+      references:
+        - https://cwe.mitre.org/data/definitions/89.html
+      technology: [flask, django, sqlalchemy]
+    pattern-sources:
+      - pattern: request.args.get(...)
+      - pattern: request.form.get(...)
+      - pattern: request.values.get(...)
+    pattern-sinks:
+      - pattern: $CURSOR.execute($QUERY)
+        focus-metavariable: $QUERY
+      - pattern: $CURSOR.execute($QUERY, ...)
+        focus-metavariable: $QUERY
+      - pattern: $CURSOR.executescript($QUERY)
+        focus-metavariable: $QUERY

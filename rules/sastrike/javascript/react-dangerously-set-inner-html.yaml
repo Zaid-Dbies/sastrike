@@ -1,0 +1,38 @@
+rules:
+  - id: sastrike.javascript.xss.dangerously-set-inner-html
+    mode: taint
+    message: >-
+      dangerouslySetInnerHTML is set from a React prop/component-state value or from the URL
+      (location.hash/search), without sanitization. React skips its normal escaping for this prop,
+      so attacker-controlled HTML/script is injected verbatim into the DOM (stored/reflected/DOM
+      XSS). Sanitize with a library such as DOMPurify before passing it to __html, or avoid raw HTML
+      entirely.
+    severity: ERROR
+    languages: [javascript]
+    metadata:
+      category: security
+      cwe: ["CWE-79: Cross-site Scripting"]
+      owasp: ["A03:2021"]
+      confidence: HIGH
+      likelihood: HIGH
+      impact: HIGH
+      references:
+        - https://cwe.mitre.org/data/definitions/79.html
+        - https://react.dev/reference/react-dom/components/common#dangerously-setting-the-inner-html
+      technology: [react]
+    pattern-sources:
+      - pattern: props.$X
+      - pattern: this.props.$X
+      - pattern: this.state.$X
+      - pattern: location.hash
+      - pattern: location.search
+      - pattern: location.href
+      - pattern: document.URL
+      - pattern: document.referrer
+      - pattern: new URLSearchParams(...)
+      - pattern: useSearchParams(...)
+    pattern-sanitizers:
+      - pattern: DOMPurify.sanitize(...)
+      - pattern: sanitizeHtml(...)
+    pattern-sinks:
+      - pattern: "<$TAG dangerouslySetInnerHTML={{__html: $Y}} ... />"

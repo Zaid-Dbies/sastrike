@@ -1,0 +1,49 @@
+# Tiny GROUND-TRUTH.yaml-shaped fixture with `held_out: true` entries, for scorer/harness/report
+# held-out-recall unit tests — not a real target.
+version: 1
+target: mini-held-out
+generated_for: "held-out recall unit tests"
+
+entries:
+  - id: H-001
+    is_vulnerable: true
+    category: sqli
+    cwe: CWE-89
+    file: src/app.py
+    lines: [10, 12]
+    expected_severity: high
+    title: "vuln 1 (not held out)"
+
+  - id: H-002
+    is_vulnerable: true
+    held_out: true
+    category: sqli
+    cwe: CWE-89
+    file: src/app.py
+    lines: [20, 22]
+    expected_severity: high
+    title: "vuln 2 (held out, findable in tests)"
+
+  - id: H-003
+    is_vulnerable: true
+    held_out: true
+    category: sqli
+    cwe: CWE-89
+    file: src/app.py
+    lines: [30, 32]
+    expected_severity: high
+    title: "vuln 3 (held out, missed in tests)"
+
+  - id: H-004
+    is_vulnerable: false
+    category: sqli
+    cwe: CWE-89
+    file: src/app.py
+    lines: [40, 42]
+    expected_severity: low
+    title: "decoy (not held out)"
+
+summary:
+  total_entries: 4
+  vulnerabilities: 3
+  decoys: 1

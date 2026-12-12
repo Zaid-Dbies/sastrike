@@ -1,0 +1,69 @@
+rules:
+  - id: sastrike.laravel.mass-assignment.create-with-all
+    patterns:
+      - pattern-either:
+          - pattern: $MODEL::create($request->all())
+          - pattern: $MODEL::create($request->all(...))
+      - pattern-not: $MODEL::create($request->validated())
+    message: >-
+      Model::create($request->all()) mass-assigns every request field into the model, including
+      ones the caller shouldn't control (e.g. is_admin, role, user_id) if $fillable/$guarded don't
+      tightly restrict them. Pass a validated, allow-listed array instead: $request->validated() or
+      $request->only([...]).
+    severity: WARNING
+    languages: [php]
+    metadata:
+      category: security
+      cwe: ["CWE-915: Improperly Controlled Modification of Dynamically-Determined Object Attributes"]
+      owasp: ["A08:2021"]
+      confidence: MEDIUM
+      likelihood: MEDIUM
+      impact: HIGH
+      references:
+        - https://cwe.mitre.org/data/definitions/915.html
+        - https://laravel.com/docs/eloquent#mass-assignment
+      technology: [laravel]
+  - id: sastrike.laravel.mass-assignment.fill-with-all
+    patterns:
+      - pattern-either:
+          - pattern: $MODEL->fill($request->all())
+          - pattern: $MODEL->update($request->all())
+      - pattern-not: $MODEL->fill($request->validated())
+      - pattern-not: $MODEL->update($request->validated())
+    message: >-
+      ->fill($request->all()) / ->update($request->all()) mass-assigns every request field onto an
+      existing model instance. Same risk as Model::create($request->all()) — restrict to a
+      validated, allow-listed array.
+    severity: WARNING
+    languages: [php]
+    metadata:
+      category: security
+      cwe: ["CWE-915: Improperly Controlled Modification of Dynamically-Determined Object Attributes"]
+      owasp: ["A08:2021"]
+      confidence: MEDIUM
+      likelihood: MEDIUM
+      impact: HIGH
+      references:
+        - https://cwe.mitre.org/data/definitions/915.html
+      technology: [laravel]
+  - id: sastrike.laravel.mass-assignment.guarded-or-fillable-wildcard
+    message: >-
+      An empty $guarded (or a wildcard $fillable) disables Eloquent's mass-assignment protection
+      entirely for this model — every attribute becomes fillable, including sensitive ones set by
+      privilege-escalation payloads. Enumerate the attributes that should actually be fillable.
+    severity: WARNING
+    languages: [generic]
+    paths:
+      include:
+        - "*.php"
+    pattern-regex: "protected\\s+\\$guarded\\s*=\\s*\\[\\s*\\]|protected\\s+\\$fillable\\s*=\\s*\\[\\s*['\"]\\*['\"]\\s*\\]"
+    metadata:
+      category: security
+      cwe: ["CWE-915: Improperly Controlled Modification of Dynamically-Determined Object Attributes"]
+      owasp: ["A08:2021"]
+      confidence: HIGH
+      likelihood: MEDIUM
+      impact: HIGH
+      references:
+        - https://cwe.mitre.org/data/definitions/915.html
+      technology: [laravel]

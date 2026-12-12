@@ -1,0 +1,23 @@
+rules:
+  - id: sastrike.laravel.xss.blade-raw-echo
+    message: >-
+      A Blade "raw echo" ({!! ... !!}) prints request-derived data without HTML-escaping, allowing
+      stored/reflected XSS. Use {{ ... }} (auto-escaped) unless the value is already known-safe HTML,
+      and if so sanitize it explicitly (e.g. a purifier) before printing it raw.
+    severity: ERROR
+    languages: [generic]
+    paths:
+      include:
+        - "*.blade.php"
+    metadata:
+      category: security
+      cwe: ["CWE-79: Cross-site Scripting"]
+      owasp: ["A03:2021"]
+      confidence: MEDIUM
+      likelihood: HIGH
+      impact: HIGH
+      references:
+        - https://cwe.mitre.org/data/definitions/79.html
+        - https://laravel.com/docs/blade#displaying-data
+      technology: [laravel, blade]
+    pattern-regex: '\{!!\s*(\$\w+|request\(|Request::|\$request)[^}]*!!\}'

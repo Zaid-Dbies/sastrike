@@ -1,0 +1,25 @@
+rules:
+  - id: sastrike.javascript.open-redirect.express-redirect-query
+    mode: taint
+    message: >-
+      res.redirect() is called with a value taken directly from req.query/req.body/req.params,
+      allowing an open redirect (the app can be used to redirect victims to an attacker-chosen
+      site, useful for phishing). Validate the target against an allow-list of known local paths.
+    severity: WARNING
+    languages: [javascript]
+    metadata:
+      category: security
+      cwe: ["CWE-601: URL Redirection to Untrusted Site"]
+      owasp: ["A01:2021"]
+      confidence: HIGH
+      likelihood: MEDIUM
+      impact: MEDIUM
+      references:
+        - https://cwe.mitre.org/data/definitions/601.html
+      technology: [express, node]
+    pattern-sources:
+      - pattern: req.query.$X
+      - pattern: req.body.$X
+      - pattern: req.params.$X
+    pattern-sinks:
+      - pattern: res.redirect(...)

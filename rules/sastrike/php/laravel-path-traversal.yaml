@@ -1,0 +1,64 @@
+rules:
+  - id: sastrike.laravel.path-traversal.storage-file-ops
+    mode: taint
+    message: >-
+      Request-controlled input is used to build a file path passed to Storage::/file functions
+      (get/put/delete/exists/path, file_get_contents, fopen, file_put_contents, unlink, include,
+      require). A crafted "../" path can read/write/delete/include files outside the intended
+      directory. Validate/normalize the path and confine it to an allow-listed base directory.
+    severity: ERROR
+    languages: [php]
+    metadata:
+      category: security
+      cwe: ["CWE-22: Path Traversal"]
+      owasp: ["A01:2021"]
+      confidence: HIGH
+      likelihood: HIGH
+      impact: HIGH
+      references:
+        - https://cwe.mitre.org/data/definitions/22.html
+      technology: [laravel]
+    pattern-sources:
+      - pattern: $request->input(...)
+      - pattern: $request->get(...)
+      - pattern: $request->all()
+      - pattern: $request->query(...)
+      - pattern: $request->post(...)
+      - pattern: $request->route(...)
+      - pattern: $request->header(...)
+      - pattern: $request->cookie(...)
+      - pattern: $request->getContent()
+      - pattern: $request->json(...)
+      - pattern: $request->file(...)
+      - pattern: request(...)
+      - pattern: Request::input(...)
+      - pattern: $request->$ATTR
+    pattern-sanitizers:
+      - pattern: (int) $X
+      - pattern: intval(...)
+      - pattern: e(...)
+      - pattern: htmlspecialchars(...)
+      - pattern: escapeshellarg(...)
+      - pattern: basename(...)
+    pattern-sinks:
+      # Direct: Storage::get(...); fluent: Storage::disk('local')->get(...), ->download(...), ...
+      - pattern: Storage::get(...)
+      - pattern: Storage::put(...)
+      - pattern: Storage::delete(...)
+      - pattern: Storage::exists(...)
+      - pattern: Storage::path(...)
+      - pattern: Storage::disk(...)->get(...)
+      - pattern: Storage::disk(...)->put(...)
+      - pattern: Storage::disk(...)->delete(...)
+      - pattern: Storage::disk(...)->exists(...)
+      - pattern: Storage::disk(...)->path(...)
+      - pattern: Storage::disk(...)->download(...)
+      - pattern: Storage::disk(...)->readStream(...)
+      - pattern: File::get(...)
+      - pattern: File::exists(...)
+      - pattern: file_get_contents(...)
+      - pattern: file_put_contents(...)
+      - pattern: fopen(...)
+      - pattern: unlink(...)
+      - pattern: include $X
+      - pattern: require $X

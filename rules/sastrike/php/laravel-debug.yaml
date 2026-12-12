@@ -1,0 +1,23 @@
+rules:
+  - id: sastrike.laravel.config.debug-true
+    message: >-
+      APP_DEBUG (or config('app.debug')) is hardcoded true in application code instead of being
+      driven by the environment. If this ships to production, Laravel's debug error pages leak
+      stack traces, environment variables and source snippets to any visitor who triggers an
+      exception. Debug must always come from the environment and default to false.
+    severity: WARNING
+    languages: [generic]
+    paths:
+      include:
+        - "*.php"
+    pattern-regex: "'debug'\\s*=>\\s*true|env\\(\\s*['\"]APP_DEBUG['\"]\\s*,\\s*true\\s*\\)"
+    metadata:
+      category: security
+      cwe: ["CWE-489: Active Debug Code"]
+      owasp: ["A05:2021"]
+      confidence: MEDIUM
+      likelihood: LOW
+      impact: HIGH
+      references:
+        - https://cwe.mitre.org/data/definitions/489.html
+      technology: [laravel]

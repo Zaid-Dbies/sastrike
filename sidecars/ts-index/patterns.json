@@ -1,0 +1,934 @@
+{
+  "guards": [
+    {
+      "arg_check": "none",
+      "arg_index": 0,
+      "confidence": "high",
+      "pattern": "passport.authenticate",
+      "pattern_id": "js.guard.passport.authenticate",
+      "role": "guard",
+      "shape": "call",
+      "sub_kind": "passport.authenticate"
+    },
+    {
+      "arg_check": "none",
+      "arg_index": 0,
+      "confidence": "high",
+      "pattern": "ensureAuthenticated",
+      "pattern_id": "js.guard.ensureAuthenticated",
+      "role": "guard",
+      "shape": "call",
+      "sub_kind": "ensureAuthenticated"
+    },
+    {
+      "arg_check": "none",
+      "arg_index": 0,
+      "confidence": "high",
+      "pattern": "isAuthenticated",
+      "pattern_id": "js.guard.isAuthenticated",
+      "role": "guard",
+      "shape": "call",
+      "sub_kind": "isAuthenticated"
+    },
+    {
+      "arg_check": "none",
+      "arg_index": 0,
+      "confidence": "high",
+      "pattern": "authorize",
+      "pattern_id": "js.guard.authorize",
+      "role": "guard",
+      "shape": "call",
+      "sub_kind": "authorize"
+    },
+    {
+      "arg_check": "none",
+      "arg_index": 0,
+      "confidence": "high",
+      "pattern": "can",
+      "pattern_id": "js.guard.can",
+      "role": "guard",
+      "shape": "call",
+      "sub_kind": "can"
+    }
+  ],
+  "http_methods": [
+    "get",
+    "post",
+    "put",
+    "delete",
+    "patch",
+    "options",
+    "head",
+    "all"
+  ],
+  "route_handler_heuristics": {
+    "middleware_dirs": [
+      "lib/",
+      "middleware/"
+    ],
+    "middleware_name_prefixes": [
+      "is",
+      "ensure",
+      "require",
+      "append",
+      "verify",
+      "check",
+      "denied",
+      "authorize"
+    ]
+  },
+  "sanitizers": [
+    {
+      "arg_check": "none",
+      "arg_index": 0,
+      "confidence": "high",
+      "pattern": "encodeURIComponent",
+      "pattern_id": "js.sanitizer.encodeURIComponent",
+      "role": "sanitizer",
+      "shape": "call",
+      "sub_kind": "encodeURIComponent"
+    },
+    {
+      "arg_check": "none",
+      "arg_index": 0,
+      "confidence": "high",
+      "pattern": "escapeHtml",
+      "pattern_id": "js.sanitizer.escape-html",
+      "role": "sanitizer",
+      "shape": "call",
+      "sub_kind": "escape-html"
+    },
+    {
+      "arg_check": "none",
+      "arg_index": 0,
+      "confidence": "high",
+      "pattern": "DOMPurify.sanitize",
+      "pattern_id": "js.sanitizer.DOMPurify",
+      "role": "sanitizer",
+      "shape": "call",
+      "sub_kind": "DOMPurify.sanitize"
+    },
+    {
+      "arg_check": "none",
+      "arg_index": 0,
+      "confidence": "high",
+      "pattern": "validator.isEmail",
+      "pattern_id": "js.sanitizer.validator",
+      "role": "sanitizer",
+      "shape": "call",
+      "sub_kind": "validator"
+    },
+    {
+      "arg_check": "none",
+      "arg_index": 0,
+      "confidence": "high",
+      "pattern": "validator.isURL",
+      "pattern_id": "js.sanitizer.validator",
+      "role": "sanitizer",
+      "shape": "call",
+      "sub_kind": "validator"
+    },
+    {
+      "arg_check": "none",
+      "arg_index": 0,
+      "confidence": "high",
+      "pattern": "validator.escape",
+      "pattern_id": "js.sanitizer.validator",
+      "role": "sanitizer",
+      "shape": "call",
+      "sub_kind": "validator"
+    },
+    {
+      "arg_check": "none",
+      "arg_index": 0,
+      "confidence": "high",
+      "pattern": "parseInt",
+      "pattern_id": "js.sanitizer.parseInt",
+      "role": "sanitizer",
+      "shape": "call",
+      "sub_kind": "parseInt"
+    },
+    {
+      "arg_check": "none",
+      "arg_index": 0,
+      "confidence": "high",
+      "pattern": "Number",
+      "pattern_id": "js.sanitizer.Number",
+      "role": "sanitizer",
+      "shape": "call",
+      "sub_kind": "Number"
+    },
+    {
+      "arg_check": "none",
+      "arg_index": 0,
+      "confidence": "high",
+      "pattern": "path.basename",
+      "pattern_id": "js.sanitizer.path.basename",
+      "role": "sanitizer",
+      "shape": "call",
+      "sub_kind": "path.basename"
+    },
+    {
+      "arg_check": "none",
+      "arg_index": 0,
+      "confidence": "high",
+      "pattern": "shellEscape",
+      "pattern_id": "js.sanitizer.shell-quote",
+      "role": "sanitizer",
+      "shape": "call",
+      "sub_kind": "shell-quote"
+    }
+  ],
+  "sinks": [
+    {
+      "attr": "dangerouslySetInnerHTML",
+      "confidence": "high",
+      "pattern_id": "js.react.dangerouslySetInnerHTML",
+      "require_nonliteral": false,
+      "role": "sink",
+      "shape": "jsx_attr",
+      "sub_kind": "raw_html"
+    },
+    {
+      "attr": "href",
+      "confidence": "low",
+      "pattern_id": "js.react.jsx.href",
+      "require_nonliteral": true,
+      "role": "sink",
+      "shape": "jsx_attr",
+      "sub_kind": "redirect"
+    },
+    {
+      "attr": "src",
+      "confidence": "low",
+      "pattern_id": "js.react.jsx.src",
+      "require_nonliteral": true,
+      "role": "sink",
+      "shape": "jsx_attr",
+      "sub_kind": "redirect"
+    },
+    {
+      "attr": "action",
+      "confidence": "low",
+      "pattern_id": "js.react.jsx.action",
+      "require_nonliteral": true,
+      "role": "sink",
+      "shape": "jsx_attr",
+      "sub_kind": "redirect"
+    },
+    {
+      "attr": "innerHTML",
+      "confidence": "high",
+      "owner": "*",
+      "pattern_id": "js.dom.innerHTML",
+      "role": "sink",
+      "shape": "assign",
+      "sub_kind": "raw_html"
+    },
+    {
+      "attr": "outerHTML",
+      "confidence": "high",
+      "owner": "*",
+      "pattern_id": "js.dom.outerHTML",
+      "role": "sink",
+      "shape": "assign",
+      "sub_kind": "raw_html"
+    },
+    {
+      "arg_check": "none",
+      "arg_index": 0,
+      "confidence": "high",
+      "pattern": "insertAdjacentHTML",
+      "pattern_id": "js.dom.insertAdjacentHTML",
+      "role": "sink",
+      "shape": "call",
+      "sub_kind": "raw_html"
+    },
+    {
+      "arg_check": "none",
+      "arg_index": 0,
+      "confidence": "high",
+      "pattern": "document.write",
+      "pattern_id": "js.dom.document.write",
+      "role": "sink",
+      "shape": "call",
+      "sub_kind": "raw_html"
+    },
+    {
+      "arg_check": "none",
+      "arg_index": 0,
+      "confidence": "high",
+      "pattern": "eval",
+      "pattern_id": "js.builtins.eval",
+      "role": "sink",
+      "shape": "call",
+      "sub_kind": "eval"
+    },
+    {
+      "arg_check": "none",
+      "arg_index": 0,
+      "confidence": "high",
+      "pattern": "Function",
+      "pattern_id": "js.builtins.Function",
+      "role": "sink",
+      "shape": "call",
+      "sub_kind": "eval"
+    },
+    {
+      "arg_check": "not_function_first",
+      "arg_index": 0,
+      "confidence": "medium",
+      "pattern": "setTimeout",
+      "pattern_id": "js.builtins.setTimeout",
+      "role": "sink",
+      "shape": "call",
+      "sub_kind": "eval"
+    },
+    {
+      "arg_check": "not_function_first",
+      "arg_index": 0,
+      "confidence": "medium",
+      "pattern": "setInterval",
+      "pattern_id": "js.builtins.setInterval",
+      "role": "sink",
+      "shape": "call",
+      "sub_kind": "eval"
+    },
+    {
+      "attr": "location",
+      "confidence": "high",
+      "owner": "window",
+      "pattern_id": "js.dom.window.location.assign",
+      "role": "sink",
+      "shape": "assign",
+      "sub_kind": "redirect"
+    },
+    {
+      "attr": "href",
+      "confidence": "high",
+      "owner": "location",
+      "pattern_id": "js.dom.location.href.assign",
+      "role": "sink",
+      "shape": "assign",
+      "sub_kind": "redirect"
+    },
+    {
+      "arg_check": "none",
+      "arg_index": 0,
+      "confidence": "high",
+      "pattern": "location.assign",
+      "pattern_id": "js.dom.location.assign",
+      "role": "sink",
+      "shape": "call",
+      "sub_kind": "redirect"
+    },
+    {
+      "arg_check": "none",
+      "arg_index": 0,
+      "confidence": "high",
+      "pattern": "location.replace",
+      "pattern_id": "js.dom.location.replace",
+      "role": "sink",
+      "shape": "call",
+      "sub_kind": "redirect"
+    },
+    {
+      "arg_check": "first_nonliteral",
+      "arg_index": 0,
+      "confidence": "low",
+      "pattern": "fetch",
+      "pattern_id": "js.fetch",
+      "role": "sink",
+      "shape": "call",
+      "sub_kind": "ssrf"
+    },
+    {
+      "arg_check": "first_nonliteral",
+      "arg_index": 0,
+      "confidence": "low",
+      "pattern": "axios.get",
+      "pattern_id": "js.axios",
+      "role": "sink",
+      "shape": "call",
+      "sub_kind": "ssrf"
+    },
+    {
+      "arg_check": "first_nonliteral",
+      "arg_index": 0,
+      "confidence": "low",
+      "pattern": "axios.post",
+      "pattern_id": "js.axios",
+      "role": "sink",
+      "shape": "call",
+      "sub_kind": "ssrf"
+    },
+    {
+      "arg_check": "first_nonliteral",
+      "arg_index": 0,
+      "confidence": "low",
+      "pattern": "axios.request",
+      "pattern_id": "js.axios",
+      "role": "sink",
+      "shape": "call",
+      "sub_kind": "ssrf"
+    },
+    {
+      "arg_check": "first_nonliteral",
+      "arg_index": 1,
+      "confidence": "low",
+      "pattern": "XMLHttpRequest.open",
+      "pattern_id": "js.xhr.open",
+      "role": "sink",
+      "shape": "call",
+      "sub_kind": "ssrf"
+    },
+    {
+      "arg_check": "first_nonliteral",
+      "arg_index": 0,
+      "confidence": "low",
+      "pattern": "JSON.parse",
+      "pattern_id": "js.JSON.parse",
+      "role": "sink",
+      "shape": "call",
+      "sub_kind": "deserialize"
+    },
+    {
+      "arg_check": "none",
+      "arg_index": 0,
+      "confidence": "low",
+      "pattern": "localStorage.setItem",
+      "pattern_id": "js.localStorage.setItem",
+      "role": "sink",
+      "shape": "call",
+      "sub_kind": "header_set"
+    },
+    {
+      "arg_check": "none",
+      "arg_index": 0,
+      "confidence": "high",
+      "pattern": "child_process.exec",
+      "pattern_id": "js.node.child_process.exec",
+      "role": "sink",
+      "shape": "call",
+      "sub_kind": "shell"
+    },
+    {
+      "arg_check": "none",
+      "arg_index": 0,
+      "confidence": "high",
+      "pattern": "child_process.execSync",
+      "pattern_id": "js.node.child_process.execSync",
+      "role": "sink",
+      "shape": "call",
+      "sub_kind": "shell"
+    },
+    {
+      "arg_check": "none",
+      "arg_index": 0,
+      "confidence": "high",
+      "pattern": "child_process.execFile",
+      "pattern_id": "js.node.child_process.execFile",
+      "role": "sink",
+      "shape": "call",
+      "sub_kind": "shell"
+    },
+    {
+      "arg_check": "shell_option",
+      "arg_index": 0,
+      "confidence": "medium",
+      "pattern": "child_process.spawn",
+      "pattern_id": "js.node.child_process.spawn",
+      "role": "sink",
+      "shape": "call",
+      "sub_kind": "shell"
+    },
+    {
+      "arg_check": "first_nonliteral",
+      "arg_index": 0,
+      "confidence": "high",
+      "pattern": "fs.readFile",
+      "pattern_id": "js.node.fs.readFile",
+      "role": "sink",
+      "shape": "call",
+      "sub_kind": "file_read"
+    },
+    {
+      "arg_check": "first_nonliteral",
+      "arg_index": 0,
+      "confidence": "high",
+      "pattern": "fs.readFileSync",
+      "pattern_id": "js.node.fs.readFileSync",
+      "role": "sink",
+      "shape": "call",
+      "sub_kind": "file_read"
+    },
+    {
+      "arg_check": "first_nonliteral",
+      "arg_index": 0,
+      "confidence": "high",
+      "pattern": "fs.writeFile",
+      "pattern_id": "js.node.fs.writeFile",
+      "role": "sink",
+      "shape": "call",
+      "sub_kind": "file_write"
+    },
+    {
+      "arg_check": "first_nonliteral",
+      "arg_index": 0,
+      "confidence": "high",
+      "pattern": "fs.writeFileSync",
+      "pattern_id": "js.node.fs.writeFileSync",
+      "role": "sink",
+      "shape": "call",
+      "sub_kind": "file_write"
+    },
+    {
+      "arg_check": "first_nonliteral",
+      "arg_index": 0,
+      "confidence": "high",
+      "pattern": "fs.appendFile",
+      "pattern_id": "js.node.fs.appendFile",
+      "role": "sink",
+      "shape": "call",
+      "sub_kind": "file_write"
+    },
+    {
+      "arg_check": "first_nonliteral",
+      "arg_index": 0,
+      "confidence": "high",
+      "pattern": "fs.unlink",
+      "pattern_id": "js.node.fs.unlink",
+      "role": "sink",
+      "shape": "call",
+      "sub_kind": "file_write"
+    },
+    {
+      "arg_check": "first_nonliteral",
+      "arg_index": 0,
+      "confidence": "high",
+      "pattern": "fs.unlinkSync",
+      "pattern_id": "js.node.fs.unlinkSync",
+      "role": "sink",
+      "shape": "call",
+      "sub_kind": "file_write"
+    },
+    {
+      "arg_check": "first_nonliteral",
+      "arg_index": 0,
+      "confidence": "low",
+      "pattern": "fs.readdir",
+      "pattern_id": "js.node.fs.readdir",
+      "role": "sink",
+      "shape": "call",
+      "sub_kind": "path"
+    },
+    {
+      "arg_check": "first_nonliteral",
+      "arg_index": 0,
+      "confidence": "high",
+      "pattern": "fs.createReadStream",
+      "pattern_id": "js.node.fs.createReadStream",
+      "role": "sink",
+      "shape": "call",
+      "sub_kind": "file_read"
+    },
+    {
+      "arg_check": "any_nonliteral",
+      "arg_index": 0,
+      "confidence": "low",
+      "pattern": "path.join",
+      "pattern_id": "js.node.path.join",
+      "role": "sink",
+      "shape": "call",
+      "sub_kind": "path"
+    },
+    {
+      "arg_check": "none",
+      "arg_index": 0,
+      "confidence": "high",
+      "pattern": "res.redirect",
+      "pattern_id": "js.express.res.redirect",
+      "role": "sink",
+      "shape": "call",
+      "sub_kind": "redirect"
+    },
+    {
+      "arg_check": "first_nonliteral",
+      "arg_index": 0,
+      "confidence": "low",
+      "pattern": "res.send",
+      "pattern_id": "js.express.res.send",
+      "role": "sink",
+      "shape": "call",
+      "sub_kind": "raw_html"
+    },
+    {
+      "arg_check": "first_nonliteral",
+      "arg_index": 0,
+      "confidence": "low",
+      "pattern": "res.write",
+      "pattern_id": "js.express.res.write",
+      "role": "sink",
+      "shape": "call",
+      "sub_kind": "raw_html"
+    },
+    {
+      "arg_check": "first_nonliteral",
+      "arg_index": 0,
+      "confidence": "low",
+      "pattern": "res.end",
+      "pattern_id": "js.express.res.end",
+      "role": "sink",
+      "shape": "call",
+      "sub_kind": "raw_html"
+    },
+    {
+      "arg_check": "none",
+      "arg_index": 0,
+      "confidence": "low",
+      "pattern": "res.render",
+      "pattern_id": "js.express.res.render",
+      "role": "sink",
+      "shape": "call",
+      "sub_kind": "template"
+    },
+    {
+      "arg_check": "first_nonliteral",
+      "arg_index": 1,
+      "confidence": "low",
+      "pattern": "res.setHeader",
+      "pattern_id": "js.express.res.setHeader",
+      "role": "sink",
+      "shape": "call",
+      "sub_kind": "header_set"
+    },
+    {
+      "arg_check": "first_nonliteral",
+      "arg_index": 1,
+      "confidence": "low",
+      "pattern": "res.cookie",
+      "pattern_id": "js.express.res.cookie",
+      "role": "sink",
+      "shape": "call",
+      "sub_kind": "header_set"
+    },
+    {
+      "arg_check": "template_or_concat_first",
+      "arg_index": 0,
+      "confidence": "high",
+      "pattern": "db.query",
+      "pattern_id": "js.sql.db.query",
+      "role": "sink",
+      "shape": "call",
+      "sub_kind": "sql"
+    },
+    {
+      "arg_check": "template_or_concat_first",
+      "arg_index": 0,
+      "confidence": "high",
+      "pattern": "connection.query",
+      "pattern_id": "js.sql.connection.query",
+      "role": "sink",
+      "shape": "call",
+      "sub_kind": "sql"
+    },
+    {
+      "arg_check": "template_or_concat_first",
+      "arg_index": 0,
+      "confidence": "high",
+      "pattern": "pool.query",
+      "pattern_id": "js.sql.pool.query",
+      "role": "sink",
+      "shape": "call",
+      "sub_kind": "sql"
+    },
+    {
+      "arg_check": "template_or_concat_first",
+      "arg_index": 0,
+      "confidence": "high",
+      "pattern": "sequelize.query",
+      "pattern_id": "js.sql.sequelize.query",
+      "role": "sink",
+      "shape": "call",
+      "sub_kind": "sql"
+    },
+    {
+      "arg_check": "template_or_concat_first",
+      "arg_index": 0,
+      "confidence": "high",
+      "pattern": "knex.raw",
+      "pattern_id": "js.sql.knex.raw",
+      "role": "sink",
+      "shape": "call",
+      "sub_kind": "sql"
+    },
+    {
+      "arg_check": "template_or_concat_first",
+      "arg_index": 0,
+      "confidence": "high",
+      "pattern": "prisma.$queryRaw",
+      "pattern_id": "js.sql.prisma.queryRaw",
+      "role": "sink",
+      "shape": "call",
+      "sub_kind": "sql"
+    },
+    {
+      "arg_check": "template_or_concat_first",
+      "arg_index": 0,
+      "confidence": "high",
+      "pattern": "prisma.$executeRaw",
+      "pattern_id": "js.sql.prisma.executeRaw",
+      "role": "sink",
+      "shape": "call",
+      "sub_kind": "sql"
+    },
+    {
+      "arg_check": "none",
+      "arg_index": 0,
+      "confidence": "high",
+      "pattern": "vm.runInNewContext",
+      "pattern_id": "js.node.vm.runInNewContext",
+      "role": "sink",
+      "shape": "call",
+      "sub_kind": "eval"
+    },
+    {
+      "arg_check": "none",
+      "arg_index": 0,
+      "confidence": "high",
+      "pattern": "vm.runInThisContext",
+      "pattern_id": "js.node.vm.runInThisContext",
+      "role": "sink",
+      "shape": "call",
+      "sub_kind": "eval"
+    },
+    {
+      "arg_check": "first_nonliteral",
+      "arg_index": 0,
+      "confidence": "medium",
+      "pattern": "require",
+      "pattern_id": "js.node.require.dynamic",
+      "role": "sink",
+      "shape": "call",
+      "sub_kind": "file_include"
+    }
+  ],
+  "sources": [
+    {
+      "attr": "hash",
+      "confidence": "high",
+      "owner": "location",
+      "pattern_id": "js.dom.location.hash",
+      "role": "source",
+      "shape": "member",
+      "sub_kind": "dom"
+    },
+    {
+      "attr": "search",
+      "confidence": "high",
+      "owner": "location",
+      "pattern_id": "js.dom.location.search",
+      "role": "source",
+      "shape": "member",
+      "sub_kind": "dom"
+    },
+    {
+      "attr": "href",
+      "confidence": "high",
+      "owner": "location",
+      "pattern_id": "js.dom.location.href",
+      "role": "source",
+      "shape": "member",
+      "sub_kind": "dom"
+    },
+    {
+      "attr": "URL",
+      "confidence": "high",
+      "owner": "document",
+      "pattern_id": "js.dom.document.URL",
+      "role": "source",
+      "shape": "member",
+      "sub_kind": "dom"
+    },
+    {
+      "attr": "referrer",
+      "confidence": "high",
+      "owner": "document",
+      "pattern_id": "js.dom.document.referrer",
+      "role": "source",
+      "shape": "member",
+      "sub_kind": "dom"
+    },
+    {
+      "attr": "cookie",
+      "confidence": "high",
+      "owner": "document",
+      "pattern_id": "js.dom.document.cookie",
+      "role": "source",
+      "shape": "member",
+      "sub_kind": "dom"
+    },
+    {
+      "attr": "name",
+      "confidence": "high",
+      "owner": "window",
+      "pattern_id": "js.dom.window.name",
+      "role": "source",
+      "shape": "member",
+      "sub_kind": "dom"
+    },
+    {
+      "arg_check": "none",
+      "arg_index": 0,
+      "confidence": "high",
+      "pattern": "URLSearchParams",
+      "pattern_id": "js.dom.URLSearchParams",
+      "role": "source",
+      "shape": "call",
+      "sub_kind": "dom"
+    },
+    {
+      "arg_check": "none",
+      "arg_index": 0,
+      "confidence": "high",
+      "pattern": "useSearchParams",
+      "pattern_id": "js.react.useSearchParams",
+      "role": "source",
+      "shape": "call",
+      "sub_kind": "dom"
+    },
+    {
+      "confidence": "low",
+      "name": "html",
+      "pattern_id": "js.react.prop.html",
+      "role": "source",
+      "shape": "prop",
+      "sub_kind": "dom"
+    },
+    {
+      "confidence": "low",
+      "name": "content",
+      "pattern_id": "js.react.prop.content",
+      "role": "source",
+      "shape": "prop",
+      "sub_kind": "dom"
+    },
+    {
+      "attr": "query",
+      "confidence": "high",
+      "owner": "req",
+      "pattern_id": "js.express.req.query",
+      "role": "source",
+      "shape": "member",
+      "sub_kind": "request_input"
+    },
+    {
+      "attr": "body",
+      "confidence": "high",
+      "owner": "req",
+      "pattern_id": "js.express.req.body",
+      "role": "source",
+      "shape": "member",
+      "sub_kind": "request_input"
+    },
+    {
+      "attr": "params",
+      "confidence": "high",
+      "owner": "req",
+      "pattern_id": "js.express.req.params",
+      "role": "source",
+      "shape": "member",
+      "sub_kind": "route_param"
+    },
+    {
+      "attr": "headers",
+      "confidence": "high",
+      "owner": "req",
+      "pattern_id": "js.express.req.headers",
+      "role": "source",
+      "shape": "member",
+      "sub_kind": "header"
+    },
+    {
+      "attr": "cookies",
+      "confidence": "high",
+      "owner": "req",
+      "pattern_id": "js.express.req.cookies",
+      "role": "source",
+      "shape": "member",
+      "sub_kind": "cookie"
+    },
+    {
+      "attr": "files",
+      "confidence": "high",
+      "owner": "req",
+      "pattern_id": "js.express.req.files",
+      "role": "source",
+      "shape": "member",
+      "sub_kind": "file_upload"
+    },
+    {
+      "attr": "originalUrl",
+      "confidence": "high",
+      "owner": "req",
+      "pattern_id": "js.express.req.originalUrl",
+      "role": "source",
+      "shape": "member",
+      "sub_kind": "url"
+    },
+    {
+      "attr": "url",
+      "confidence": "high",
+      "owner": "req",
+      "pattern_id": "js.express.req.url",
+      "role": "source",
+      "shape": "member",
+      "sub_kind": "url"
+    },
+    {
+      "attr": "query",
+      "confidence": "high",
+      "owner": "request",
+      "pattern_id": "js.fastify_koa.request.query",
+      "role": "source",
+      "shape": "member",
+      "sub_kind": "request_input"
+    },
+    {
+      "attr": "body",
+      "confidence": "high",
+      "owner": "request",
+      "pattern_id": "js.fastify_koa.request.body",
+      "role": "source",
+      "shape": "member",
+      "sub_kind": "request_input"
+    },
+    {
+      "attr": "params",
+      "confidence": "high",
+      "owner": "request",
+      "pattern_id": "js.fastify_koa.request.params",
+      "role": "source",
+      "shape": "member",
+      "sub_kind": "route_param"
+    },
+    {
+      "attr": "argv",
+      "confidence": "high",
+      "owner": "process",
+      "pattern_id": "js.process.argv",
+      "role": "source",
+      "shape": "member",
+      "sub_kind": "cli_arg"
+    },
+    {
+      "attr": "env",
+      "confidence": "low",
+      "owner": "process",
+      "pattern_id": "js.process.env",
+      "role": "source",
+      "shape": "member",
+      "sub_kind": "env"
+    }
+  ]
+}

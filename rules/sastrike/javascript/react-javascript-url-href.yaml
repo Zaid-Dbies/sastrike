@@ -1,0 +1,26 @@
+rules:
+  - id: sastrike.javascript.xss.javascript-url-href
+    message: >-
+      An href (or similar navigation attribute) is built with a "javascript:" pseudo-protocol URL.
+      If any part of that URL is attacker-influenced, clicking the link executes attacker-controlled
+      JavaScript in the page's origin (XSS). Never construct "javascript:" URLs from dynamic data;
+      use a real navigation/handler instead.
+    severity: WARNING
+    languages: [generic]
+    paths:
+      include:
+        - "*.js"
+        - "*.jsx"
+        - "*.ts"
+        - "*.tsx"
+    metadata:
+      category: security
+      cwe: ["CWE-79: Cross-site Scripting"]
+      owasp: ["A03:2021"]
+      confidence: MEDIUM
+      likelihood: MEDIUM
+      impact: HIGH
+      references:
+        - https://cwe.mitre.org/data/definitions/79.html
+      technology: [react, javascript]
+    pattern-regex: 'href\s*=.{0,20}javascript:'

@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sastrike</title>
+<link rel="icon" type="image/svg+xml" href="/static/logo.svg">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div id="app"><p class="boot">Loading Sastrike…</p></div>
+
+<!-- The left-hand panel of the Create account and Sign in screens. Kept here as markup because it is
+     fixed artwork; the scripts only clone it. -->
+<template id="brand-panel">
+  <section class="brand-panel">
+    <svg class="hex-ring" viewBox="0 0 100 100" aria-hidden="true">
+      <polygon points="50,4 89.8,27 89.8,73 50,96 10.2,73 10.2,27" fill="none" stroke="rgba(255,255,255,0.12)" stroke-width="0.5"></polygon>
+      <polygon points="50,14 81.2,32 81.2,68 50,86 18.8,68 18.8,32" fill="none" stroke="rgba(255,255,255,0.07)" stroke-width="0.5"></polygon>
+    </svg>
+    <span class="hex-big" aria-hidden="true"></span>
+    <div class="brand-top">
+      <img class="brand-logo" src="/static/logo.svg" alt="" width="46" height="46">
+      <div>
+        <div class="brand-name">Sastrike</div>
+        <div class="brand-tag">Local SAST workbench</div>
+      </div>
+    </div>
+    <div class="brand-mid">
+      <h1>Find the bug before it is <em>exploited.</em></h1>
+      <p>Static analysis engines map your code. AI agents review what they find. Every finding is checked against the real source before you see it.</p>
+    </div>
+    <ul class="brand-features" aria-label="What Sastrike gives you">
+      <li><span class="dot" aria-hidden="true"></span>Runs locally</li>
+      <li class="sep" aria-hidden="true"></li>
+      <li><span class="dot" aria-hidden="true"></span>Cost shown first</li>
+      <li class="sep" aria-hidden="true"></li>
+      <li><span class="dot" aria-hidden="true"></span>You approve findings</li>
+    </ul>
+  </section>
+</template>
+
+<script type="module" src="/static/router.js"></script>
+</body>
+</html>

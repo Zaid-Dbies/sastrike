@@ -1,0 +1,26 @@
+rules:
+  - id: sastrike.python.ssti.render-template-string-request
+    mode: taint
+    message: >-
+      Request-controlled input is passed to Flask/Jinja2's render_template_string(), allowing
+      Server-Side Template Injection: an attacker-supplied Jinja2 template expression (e.g.
+      "{{ 7*7 }}" or a config/RCE gadget) is evaluated server-side. Never pass request data as the
+      template itself — only as template *variables* to a fixed, trusted template.
+    severity: ERROR
+    languages: [python]
+    metadata:
+      category: security
+      cwe: ["CWE-1336: Improper Neutralization of Special Elements Used in a Template Engine"]
+      owasp: ["A03:2021"]
+      confidence: HIGH
+      likelihood: MEDIUM
+      impact: HIGH
+      references:
+        - https://cwe.mitre.org/data/definitions/1336.html
+      technology: [flask, jinja2]
+    pattern-sources:
+      - pattern: request.args.get(...)
+      - pattern: request.form.get(...)
+      - pattern: request.values.get(...)
+    pattern-sinks:
+      - pattern: render_template_string(...)

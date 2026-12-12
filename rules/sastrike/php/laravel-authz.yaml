@@ -1,0 +1,20 @@
+rules:
+  - id: sastrike.laravel.authz.without-middleware
+    pattern: $ROUTE->withoutMiddleware(...)
+    message: >-
+      A route explicitly strips middleware via ->withoutMiddleware(...). If this removes an auth or
+      authorization middleware inherited from a route group, the route becomes reachable without the
+      access control the rest of the group enforces. Confirm this is intentional and that the
+      handler re-checks authorization itself if needed.
+    severity: WARNING
+    languages: [php]
+    metadata:
+      category: security
+      cwe: ["CWE-862: Missing Authorization"]
+      owasp: ["A01:2021"]
+      confidence: LOW
+      likelihood: LOW
+      impact: HIGH
+      references:
+        - https://cwe.mitre.org/data/definitions/862.html
+      technology: [laravel]

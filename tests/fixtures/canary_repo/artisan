@@ -1,0 +1,3 @@
+#!/usr/bin/env php
+<?php
+// canary fixture: marks this tree as a Laravel app for stack detection

@@ -1,0 +1,50 @@
+rules:
+  - id: sastrike.laravel.open-redirect.redirect-to
+    mode: taint
+    message: >-
+      An HTTP-request-controlled value is passed to redirect()->to()/away() (or the redirect()
+      helper directly), allowing an open redirect. Validate the target against an allow-list of
+      known-safe local paths before redirecting.
+    severity: WARNING
+    languages: [php]
+    metadata:
+      category: security
+      cwe: ["CWE-601: URL Redirection to Untrusted Site"]
+      owasp: ["A01:2021"]
+      confidence: HIGH
+      likelihood: MEDIUM
+      impact: MEDIUM
+      references:
+        - https://cwe.mitre.org/data/definitions/601.html
+      technology: [laravel]
+    pattern-sources:
+      - pattern: $request->input(...)
+      - pattern: $request->get(...)
+      - pattern: $request->all()
+      - pattern: $request->query(...)
+      - pattern: $request->post(...)
+      - pattern: $request->route(...)
+      - pattern: $request->header(...)
+      - pattern: $request->cookie(...)
+      - pattern: $request->getContent()
+      - pattern: $request->json(...)
+      - pattern: $request->file(...)
+      - pattern: request(...)
+      - pattern: Request::input(...)
+      - pattern: $request->$ATTR
+    pattern-sanitizers:
+      - pattern: (int) $X
+      - pattern: intval(...)
+      - pattern: e(...)
+      - pattern: htmlspecialchars(...)
+      - pattern: escapeshellarg(...)
+      - pattern: basename(...)
+      # Looking the tainted value up as a KEY in a fixed local allow-list array (falling back to a
+      # hardcoded default when absent) is the standard Laravel "redirect allow-list" idiom — the
+      # value that actually reaches the sink is one of the array's own (non-tainted) entries, not
+      # the attacker-supplied key itself.
+      - pattern: $ALLOWLIST[$TAINTED_KEY] ?? $DEFAULT
+    pattern-sinks:
+      - pattern: redirect()->to(...)
+      - pattern: redirect()->away(...)
+      - pattern: redirect($X)

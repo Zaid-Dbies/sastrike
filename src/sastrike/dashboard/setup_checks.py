@@ -1,0 +1,132 @@
+"""What the Setup screen shows: is there an API key, are the scanner engines installed, is Docker up.
+
+Read-only. The UI shows the command that fixes a missing piece; it never installs software itself.
+"""
+
+from __future__ import annotations
+
+import importlib
+import re
+import shutil
+import subprocess
+from pathlib import Path
+from typing import Any
+
+from sastrike.config import in_container
+from sastrike.dashboard import keystore
+
+INSTALL_HINT = "uv run sastrike engines install"
+
+
+DOCKER_FIX = "Start Docker, then reload this page"
+# Inside the Docker image the PHP tools are a separate, opt-in piece (see the README).
+CONTAINER_PHP_FIX = "docker compose -f docker-compose.yml -f docker-compose.php.yml up --build"
+_HOME_PATH = re.compile(r"/(?:Users|home)/[^/\s:]+")
+
+
+def engine_row(name: str, ok: Any, detail: Any) -> dict:
+    """One line of the Setup checklist. A raw tool error is turned into something short to read, and
+    never carries a home-folder path (people paste this screen into bug reports)."""
+    text = "" if detail is None else str(detail).strip()
+    if ok:
+        return {"name": name, "ok": True, "detail": "" if text.isdigit() else text[:160], "fix": ""}
+    lowered = text.lower()
+    if in_container():
+        if "image not present" in lowered or "no such image" in lowered:
+            return {"name": name, "ok": False, "detail": "The PHP tools have not been built yet.", "fix": CONTAINER_PHP_FIX}
+        if "docker" in lowered or "daemon" in lowered or "cannot connect" in lowered:
+            return {"name": name, "ok": False, "detail": "PHP scanning is switched off in this container.", "fix": CONTAINER_PHP_FIX}
+        return {"name": name, "ok": False, "detail": _HOME_PATH.sub("~", text)[:160], "fix": ""}
+    if "image not present" in lowered or "no such image" in lowered:
+        # Docker is fine; the tools image just has not been built on this machine yet.
+        return {"name": name, "ok": False, "detail": "The PHP tools have not been installed yet.", "fix": INSTALL_HINT}
+    if "daemon" in lowered or "cannot connect" in lowered or "docker not found" in lowered or "docker is not" in lowered:
+        return {"name": name, "ok": False, "detail": "Needs Docker, which is not running.", "fix": DOCKER_FIX}
+    return {"name": name, "ok": False, "detail": _HOME_PATH.sub("~", text)[:160], "fix": INSTALL_HINT}
+
+
+def engine_states(cfg: Any) -> list[dict]:
+    """One row per enabled engine: the same facts `sastrike engines status` prints."""
+    from sastrike.config import DEFAULT_CONFIG_DIR, load_settings
+    from sastrike.engine.registry import ENGINE_TABLE, load_engines_config
+
+    settings = load_settings()
+    config_dir = Path(settings.sastrike_config_dir) if settings.sastrike_config_dir else DEFAULT_CONFIG_DIR
+    entries = load_engines_config(config_dir).get("engines", {})
+    rows: list[dict] = []
+    for name, target in ENGINE_TABLE.items():
+        conf = entries.get(name)
+        if conf is None or (isinstance(conf, dict) and not conf.get("enabled", True)):
+            continue
+        ok, detail = False, ""
+        module_path, _, cls_name = target.partition(":")
+        try:
+            adapter = getattr(importlib.import_module(module_path), cls_name)()
+            ok, detail = adapter.available()
+        except Exception as exc:  # noqa: BLE001 - one broken engine must not break the page
+            detail = f"could not be loaded: {type(exc).__name__}"
+        rows.append(engine_row(name, ok, detail))
+    return rows
+
+
+def docker_state() -> dict:
+    if shutil.which("docker") is None and in_container():
+        return {"ok": False, "detail": "Not connected. Docker is needed only for PHP projects: start Sastrike with the PHP add-on to use it."}
+    if shutil.which("docker") is None:
+        return {"ok": False, "detail": "Docker is not installed (needed only for PHP projects and live checks)"}
+    try:
+        result = subprocess.run(["docker", "info"], capture_output=True, timeout=10, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return {"ok": False, "detail": "Docker did not answer"}
+    if result.returncode != 0:
+        return {"ok": False, "detail": "Docker is installed but not running"}
+    return {"ok": True, "detail": "running"}
+
+
+def setup_state(cfg: Any, env_path: Path | None = None) -> dict:
+    """Never contains the key itself, only where it comes from."""
+    env_path = env_path or keystore.default_env_path()
+    key = keystore.key_source(env_path)
+    engines = engine_states(cfg)
+    # Can a PHP project be analysed properly right now? Everything PHP hangs off the PHP code reader.
+    parser = next((e for e in engines if e["name"] == "php_parser"), None)
+    php = {"ok": True, "detail": "", "fix": ""} if parser is None or parser["ok"] else {"ok": False, "detail": parser["detail"], "fix": parser["fix"]}
+    return {
+        "key": key,
+        "engines": engines,
+        "php": php,
+        "docker": docker_state(),
+        # Missing engines lower coverage but do not block a scan; a missing key does.
+        "ready": key != "missing",
+    }
+
+
+async def ping_model() -> dict:
+    """One tiny model call to prove the key works. Costs a fraction of a cent."""
+    from pydantic import BaseModel, Field
+
+    from sastrike.agents.boundary import BOUNDARY_CLAUSE
+    from sastrike.cli import _throwaway_router
+    from sastrike.config import load_config
+    from sastrike.router.base import ChatMessage
+
+    class PingResponse(BaseModel):
+        ok: bool
+        greeting: str = Field(max_length=200)
+
+    cfg, models_cfg, settings = load_config()
+    if not settings.openai_api_key:
+        return {"ok": False, "detail": "No API key is set."}
+    router, _telemetry = _throwaway_router(cfg, models_cfg, settings, label="ping")
+    try:
+        await router.complete(
+            agent="report",
+            phase="ping",
+            messages=[ChatMessage(role="system", content=f"{BOUNDARY_CLAUSE}\n\nReply with ok=true and a 5-word greeting")],
+            response_model=PingResponse,
+        )
+    except Exception as exc:  # noqa: BLE001 - any provider/network failure is a "no" for the user
+        from sastrike.redaction.redactor import redacted_reason
+
+        return {"ok": False, "detail": f"The model check failed: {redacted_reason(exc, cfg.redaction)}"}
+    return {"ok": True, "detail": "The key works."}

@@ -1,0 +1,49 @@
+rules:
+  - id: sastrike.laravel.command-injection.exec-family
+    mode: taint
+    message: >-
+      Request-controlled input reaches a shell-execution sink (exec/shell_exec/system/passthru/
+      proc_open/popen or a backtick operator) without escapeshellarg()/escapeshellcmd(), allowing
+      OS command injection. Prefer avoiding a shell entirely (e.g. Symfony Process with an argv
+      array); if unavoidable, escape every interpolated argument.
+    severity: ERROR
+    languages: [php]
+    metadata:
+      category: security
+      cwe: ["CWE-78: OS Command Injection"]
+      owasp: ["A03:2021"]
+      confidence: HIGH
+      likelihood: HIGH
+      impact: HIGH
+      references:
+        - https://cwe.mitre.org/data/definitions/78.html
+      technology: [laravel]
+    pattern-sources:
+      - pattern: $request->input(...)
+      - pattern: $request->get(...)
+      - pattern: $request->all()
+      - pattern: $request->query(...)
+      - pattern: $request->post(...)
+      - pattern: $request->route(...)
+      - pattern: $request->header(...)
+      - pattern: $request->cookie(...)
+      - pattern: $request->getContent()
+      - pattern: $request->json(...)
+      - pattern: $request->file(...)
+      - pattern: request(...)
+      - pattern: Request::input(...)
+      - pattern: $request->$ATTR
+    pattern-sanitizers:
+      - pattern: (int) $X
+      - pattern: intval(...)
+      - pattern: e(...)
+      - pattern: htmlspecialchars(...)
+      - pattern: escapeshellarg(...)
+      - pattern: basename(...)
+    pattern-sinks:
+      - pattern: exec(...)
+      - pattern: shell_exec(...)
+      - pattern: system(...)
+      - pattern: passthru(...)
+      - pattern: proc_open(...)
+      - pattern: popen(...)

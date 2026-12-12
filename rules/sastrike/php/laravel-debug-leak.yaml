@@ -1,0 +1,29 @@
+rules:
+  - id: sastrike.laravel.debug-leak.dump-functions-in-app-code
+    message: >-
+      A debug/dump function (dd()/dump()/var_dump()/phpinfo()) is called from application code
+      (app/**). dd()/dump() are Laravel's Symfony-VarDumper-backed debug helpers — dd() halts
+      execution and prints its argument straight into the HTTP response. Left in a route handler,
+      this leaks whatever it's passed (config values, DB credentials, full request payloads,
+      environment) to any client that hits the route. Remove debug calls before shipping, or gate
+      them behind `if (app()->isLocal())` at minimum.
+    severity: WARNING
+    languages: [php]
+    paths:
+      include:
+        - "app/**"
+    metadata:
+      category: security
+      cwe: ["CWE-215: Insertion of Sensitive Information Into Debugging Code"]
+      owasp: ["A05:2021"]
+      confidence: HIGH
+      likelihood: MEDIUM
+      impact: HIGH
+      references:
+        - https://cwe.mitre.org/data/definitions/215.html
+      technology: [laravel]
+    pattern-either:
+      - pattern: dd(...)
+      - pattern: dump(...)
+      - pattern: var_dump(...)
+      - pattern: phpinfo(...)

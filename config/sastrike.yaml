@@ -1,0 +1,133 @@
+# Sastrike global config. Secrets NEVER live here — they come from .env / the shell (see .env.example).
+# Everything here is overridable per run from the CLI.
+
+budget:
+  default_usd: 10.00          # per-run budget; the governor pauses + notifies when this would be exceeded
+  smoke_usd: 1.00             # `--smoke` mode: a deliberately tiny run to prove plumbing
+  research_center_usd_per_day: 5.00   # separate budget for the Research Center
+  warn_at_fraction: 0.8       # emit budget.warning at 80%
+  estimator_safety_factor: 1.25  # the token/cost model is now measured (within ~2% on a reference scan),
+                                 # so the blanket margin can shrink; per-agent calibration from
+                                 # runs/calibration.json refines it further after each run.
+
+analysis_set:
+  # First-party code only. Gitignore-style patterns, evaluated relative to the target root.
+  # Order matters: the first matching rule wins; anything not matched is included if it is a known language.
+  exclude:
+    # "**/" (not root-anchored) so a nested app under a monorepo subdir — backend/vendor/,
+    # services/api/storage/ — is caught too, not just a top-level vendor/storage/ (seen in practice:
+    # a Laravel+React repo's `backend/vendor/**` went to the AI because these were anchored at the
+    # target root).
+    - {pattern: "**/vendor/**",         reason: vendor}
+    - {pattern: "**/node_modules/**",   reason: vendor}
+    - {pattern: "**/site-packages/**",  reason: vendor}
+    - {pattern: "**/.venv/**",          reason: vendor}
+    - {pattern: "**/venv/**",           reason: vendor}
+    - {pattern: "**/storage/**",        reason: storage}
+    - {pattern: "bootstrap/cache/**",   reason: storage}
+    - {pattern: "**/logs/**",           reason: storage}
+    - {pattern: "**/cache/**",          reason: storage}
+    - {pattern: "**/public/build/**",   reason: build-artifact}
+    - {pattern: "public/hot",           reason: build-artifact}
+    - {pattern: "**/dist/**",           reason: build-artifact}
+    - {pattern: "**/build/**",          reason: build-artifact}
+    - {pattern: "**/.next/**",          reason: build-artifact}
+    - {pattern: "**/coverage/**",       reason: build-artifact}
+    # Third-party JS vendored into the repo (not under node_modules/): a vendor-ish subfolder under
+    # assets/, or the exact OWASP Juice Shop case that motivated this rule — a bundled three.js (+
+    # OrbitControls.js, dat.gui.min.js, …) under frontend/src/assets/private/, 9 files, noise and not
+    # first-party code (checked against a real Juice Shop checkout). This used to
+    # be a blanket "any .js under an assets/ dir", which also dropped genuine first-party JS from older
+    # Laravel apps' resources/assets/js/ — narrowed to just the two shapes that are actually vendored.
+    - {pattern: "**/assets/private/**", reason: vendor}
+    - {pattern: "**/assets/**/vendor/**", reason: vendor}
+    - {pattern: "**/public/js/vendor/**", reason: vendor}
+    - {pattern: "**/public/vendor/**",  reason: vendor}
+    - {pattern: "**/static/vendor/**",  reason: vendor}
+    - {pattern: "**/*.bundle.js",       reason: vendor}
+    - {pattern: "**/*-bundle.js",       reason: vendor}
+    - {pattern: "**/*.min.*.js",        reason: generated}
+    - {pattern: "**/*.min.js",          reason: generated}
+    - {pattern: "**/*.min.css",         reason: generated}
+    - {pattern: "**/*.map",             reason: generated}
+    - {pattern: "**/*.lock",            reason: generated}
+    - {pattern: "**/package-lock.json", reason: generated}
+    - {pattern: "**/composer.lock",     reason: generated}
+    - {pattern: "**/_ide_helper*.php",  reason: generated}
+    - {pattern: "**/.phpstorm.meta.php",reason: generated}
+    - {pattern: "**/__pycache__/**",    reason: generated}
+    - {pattern: "**/*.pyc",             reason: generated}
+    - {pattern: "**/migrations/**",     reason: generated}   # opinionated: schema, not logic. Override per project if needed.
+    # Not attack surface for AI analysis (but still scanned for hardcoded secrets — see
+    # secret_scan_excluded_reasons). "**/" so a nested app's tests/ (backend/tests/) is caught too.
+    - {pattern: "**/tests/**",          reason: tests}
+    - {pattern: "**/test/**",           reason: tests}
+    - {pattern: "**/__tests__/**",      reason: tests}
+    - {pattern: "**/*.test.[jt]s",      reason: tests}
+    - {pattern: "**/*.test.[jt]sx",     reason: tests}
+    - {pattern: "**/*.spec.[jt]s",      reason: tests}
+    - {pattern: "**/*Test.php",         reason: tests}
+    - {pattern: "**/test_*.py",         reason: tests}
+    - {pattern: "**/*_test.py",         reason: tests}
+    - {pattern: "lang/**",              reason: locale}
+    - {pattern: "resources/lang/**",    reason: locale}
+    - {pattern: "**/locales/**",        reason: locale}
+    - {pattern: "**/i18n/**",           reason: locale}
+    - {pattern: ".git/**",              reason: dotfile}
+    - {pattern: "**/.idea/**",          reason: dotfile}
+    - {pattern: "**/.vscode/**",        reason: dotfile}
+    - {pattern: ".DS_Store",            reason: dotfile}
+  # Secret-bearing files: never sent to the model; still scanned so hardcoded secrets become findings.
+  secret_files:
+    - ".env"
+    - ".env.*"
+    - "**/*.pem"
+    - "**/*.key"
+    - "**/*.p12"
+    - "**/*.pfx"
+    - "**/id_rsa*"
+    - "**/*.keystore"
+    - "**/*.jks"
+  max_file_bytes: 400000        # bigger than this → too-large (reported in coverage)
+  # Files excluded from AI analysis for these reasons are STILL scanned for hardcoded secrets
+  # ("secrets both ways" covers the whole first-party tree, not just what the model reads).
+  secret_scan_excluded_reasons: [tests, locale, generated, too-large, user-exclude]
+  languages_by_extension:
+    php: [".php"]
+    blade: [".blade.php"]         # checked before .php
+    python: [".py"]
+    javascript: [".js", ".mjs", ".cjs"]
+    typescript: [".ts", ".mts", ".cts"]
+    jsx: [".jsx"]
+    tsx: [".tsx"]
+    html: [".html", ".htm"]
+    sql: [".sql"]
+    yaml: [".yml", ".yaml"]
+    json: [".json"]
+    env: [".env"]
+
+redaction:
+  placeholder_format: "<REDACTED:{kind}:{digest}>"   # line-preserving; digest = first 4 hex of sha256(secret)
+  consent_file: "~/.sastrike/consent.json"
+
+dashboard:
+  host: "127.0.0.1"
+  port: 8765
+
+notifications:
+  macos: true
+
+runs_dir: "runs"
+
+kb_dir: kb                    # project memory (your own approve/reject decisions); git-ignored
+kb:
+  hints_max_tokens: 800       # cap on "lessons from your past decisions" per AI request
+  no_share_suggest: []        # project folder names never offered as share candidates unless named explicitly
+
+shared_file_threshold: 3      # a file used in MORE than this many slices goes into the Global Security Context once, not whole into every slice
+
+live:
+  requests_per_second: 2.0
+  max_requests_per_finding: 20
+
+swarm_max_parallel: 5        # max concurrent AI-SAST slices (1 = serial)

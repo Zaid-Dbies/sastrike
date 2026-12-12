@@ -1,0 +1,370 @@
+<div align="center">
+
+<img src="docs/logo.svg" width="96" alt="Sastrike logo" />
+
+# Sastrike
+
+**Static analysis that checks its own findings.**
+
+A source-code security scanner that runs on your own computer. Open-source engines map the code,
+AI agents review what they find, and each finding is checked against the real source before you see it.
+
+[Quick start](#quick-start) · [Screenshots](#screenshots) · [How it works](#how-it-works) · [Features](#features) · [Installation](#installation) · [Configuration](#configuration) · [Security](#security)
+
+</div>
+
+---
+
+Sastrike is a local SAST workbench. Parsers and open-source engines build a searchable index of
+your project: routes, functions and data flows. AI agents then review the code one feature at a
+time, a second agent audits their findings, and you approve or reject what is left. You see the
+estimated cost before any code is sent to a model, and nothing is sent until you agree.
+
+- **Engines first, AI second.** Opengrep, Psalm, PHPStan, Bandit and a dependency checker run
+  before any model call, and their results give the agents something concrete to reason about.
+- **Findings are checked.** A finding that names a file or line that does not exist, or quotes
+  code that is not there, is dropped before it reaches you.
+- **Cost shown first.** Every scan starts with an estimate and a spending limit. The scan pauses
+  when it reaches the limit.
+- **Secrets stay home.** Keys, passwords and tokens are redacted from the source before anything
+  is sent, and every outgoing message is redacted a second time.
+- **You decide.** Findings wait for your approval. Your decisions are remembered, so a finding you
+  rejected does not come back while the code is unchanged.
+- **Runs locally.** The web UI listens on your machine only, behind an account you create on
+  first use.
+
+---
+
+## Quick start
+
+With Docker, nothing else needs to be installed:
+
+```sh
+git clone https://github.com/Zaid-Dbies/sastrike.git
+cd sastrike
+docker compose up
+```
+
+Open the link it prints. The first visit asks you to create an account, then to paste your API key.
+After that:
+
+1. **New scan.** Upload a `.zip` of the project.
+2. **Estimate.** Read what would be scanned, what it would cost and what would be sent.
+3. **Start scan.** This is the first step that costs money.
+4. **Review.** Approve or reject each finding.
+5. **Results.** Read the findings and download the report.
+
+You need Docker, and an OpenAI API key or any OpenAI-compatible endpoint. PHP projects need one
+more step, described under [Installation](#installation). To run Sastrike without Docker, see
+[From source](#from-source).
+
+---
+
+## Screenshots
+
+| Dashboard | New scan |
+| --- | --- |
+| ![The dashboard with totals and one card per scan](docs/screenshots/dashboard.png) | ![Choosing the code, a spending limit and the scan options](docs/screenshots/new-scan.png) |
+
+| Estimate and consent | Live scan |
+| --- | --- |
+| ![The estimate screen showing cost per step, files and what will be sent](docs/screenshots/estimate.png) | ![The live scan with its step tracker, spend and findings so far](docs/screenshots/live-scan.png) |
+
+| Review | Results |
+| --- | --- |
+| ![Approving and rejecting findings, with progress and tabs](docs/screenshots/review.png) | ![The results screen with severity totals, the share box and tabs](docs/screenshots/results.png) |
+
+| Shareable report | Setup |
+| --- | --- |
+| ![The single-page report that can be sent to someone else](docs/screenshots/share-report.png) | ![The setup screen with engines grouped by language](docs/screenshots/setup.png) |
+
+| Create account |
+| --- |
+| ![The first-run screen where you create the local account](docs/screenshots/create-account.png) |
+
+---
+
+## How it works
+
+A scan runs through these steps in order. Each step is saved, so a scan that stops can continue
+from where it left off.
+
+```
+analysis set → estimate → consent → redaction → engines → validation → AI review → audit → approval → report
+```
+
+1. **Analysis set.** Sastrike detects the languages and decides which files to analyse. Vendor
+   code, build output, generated files, tests and secret files are left out, each with a reason.
+2. **Estimate.** It counts what the AI steps would cost with the configured models.
+3. **Consent.** It shows what would be sent and to which provider. Nothing is sent before you agree.
+4. **Redaction.** Secrets are replaced with placeholders in a copy of the source. The secrets it
+   finds become findings of their own.
+5. **Engines.** The static-analysis engines run and their results are merged into one code index.
+6. **AI review.** An agent reviews the code one feature at a time, using the index to follow data
+   from where it enters to where it is used.
+7. **Audit.** A second agent re-checks each candidate and removes false positives.
+8. **Approval.** The scan pauses. You approve or reject.
+9. **Report.** A Markdown report and a SARIF file are written.
+
+### Language support
+
+Support is deepest for PHP with Laravel. Python and JavaScript/TypeScript are covered, with fewer
+engines and rules behind them.
+
+| Language | Frameworks detected | Engines | Custom rules |
+| --- | --- | --- | --- |
+| PHP | Laravel, plain PHP | Psalm, PHPStan, a Laravel-aware code reader, Blade template scanning | 15 |
+| Python | Django, Flask, plain Python | Bandit, a Python AST reader | 4 |
+| JavaScript/TypeScript | React, Node (Express), plain JS | a TypeScript code reader | 4 |
+
+The secret scan, the dependency check and the upstream Opengrep rule set run on all three. Other
+languages, such as Java, C#, Go and Ruby, are not supported: a project in one of them gets the
+secret scan and little else.
+
+---
+
+## Features
+
+### Findings you can check
+
+- **Validation against the source.** Every AI finding must point at a real file and line, and its
+  quoted code must match what is there.
+- **A second opinion.** The Auditor agent reviews each candidate with the code in front of it and
+  marks it true positive, false positive or unverified.
+- **Corroboration.** A finding reported by more than one engine says so.
+- **Coverage report.** The results list which files were analysed, skipped or failed to parse, so
+  a short findings list is not mistaken for a clean bill of health.
+- **Standard output.** Reports are written as Markdown and as SARIF 2.1.0.
+
+### Control over cost and data
+
+- **Estimate before every scan**, broken down by agent and model.
+- **Spending limit per scan.** The scan pauses at the limit, and you can raise it and resume.
+- **Egress preview.** `sastrike egress-preview <run_id>` writes out the exact requests a scan
+  would send, without sending them.
+- **Incremental scans.** After the first full scan of a project, later scans cover only the files
+  that changed.
+- **One scan, one process.** A scan cannot be run twice at the same time, so it cannot be billed twice.
+
+### Memory
+
+- **Your decisions are kept** per project. A finding you rejected stays hidden while its code is
+  unchanged, and comes back, labelled, if the code changes.
+- **Research.** `sastrike research` looks up new vulnerabilities for your stack and suggests rules.
+  It runs only when you ask.
+
+### Web UI
+
+- **Account on first use**, created with a one-time code printed in the terminal.
+- **Setup checklist** for the API key, the engines and Docker.
+- **Upload** a zip of up to 1 GB, unpacked into its own folder and never executed.
+- **Live view** of phases, findings and spend, with Stop and Resume.
+- **Dashboard** with totals across every scan and one card per scan.
+- **Review and results** screens, with tabs for code findings, dependencies, secrets and coverage.
+- **Shareable report:** one self-contained page with the summary and findings, with no paths from
+  your computer, ready to send.
+
+---
+
+## Installation
+
+### With Docker
+
+```sh
+docker compose up            # add -d to keep it running in the background
+docker compose logs sastrike # shows the first-run link again
+```
+
+The image holds the web UI, the Python and JavaScript engines, Opengrep with its rules, and the
+dependency checker. The first build downloads these and takes a few minutes.
+
+- **Your data** is kept in a Docker volume named `sastrike-data`: the account, the API key,
+  uploads, scans and your decisions. It survives updates. `docker compose down -v` deletes it.
+- **Another port:** `SASTRIKE_PORT=9000 docker compose up`.
+- **Update:** `git pull`, then `docker compose up --build`.
+- **Forgot the password:** `docker compose exec sastrike sastrike ui reset-account`.
+- **Scan a folder without zipping it:** mount it read-only under `/home/sastrike/projects`. The
+  compose file has an example line.
+
+The port is published on `127.0.0.1` only, so the page is reachable from your computer and
+nowhere else. Leave it that way: Sastrike is built for one person on one machine.
+
+#### PHP projects
+
+PHP code is analysed by Psalm, PHPStan and a Laravel-aware code reader, which run in a second
+container with no network and read-only access to the code. To start that container, Sastrike
+needs your computer's Docker socket, so this part is opt-in:
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.php.yml up --build
+```
+
+Access to the Docker socket amounts to control of Docker on your computer. Sastrike uses it only
+to run its PHP tools image, but read the notes at the top of `docker-compose.php.yml` before you
+turn it on. Without it, a PHP project still gets the secret scan, the dependency check, the
+Opengrep rules and the AI review, with less of a code map behind them.
+
+With the add-on, your data is kept in a folder (`~/sastrike-data` by default), and on Linux two
+setup commands are needed first. Both are explained in that file.
+
+The Docker setup was tested on macOS with Apple silicon. It has not yet been tested on a Linux or
+Intel machine.
+
+### From source
+
+For development, or to run without Docker. This needs macOS and Python 3.12.
+
+```sh
+brew install uv                    # once
+uv sync --all-groups               # creates .venv with Python 3.12
+uv run sastrike engines install    # the scanner engines; each step asks first
+uv run sastrike ui
+```
+
+To check the setup from the command line:
+
+```sh
+uv run sastrike engines status
+uv run sastrike models ping        # one small paid call, a fraction of a cent
+```
+
+PHP projects are analysed inside a Docker container, so Docker has to be running before you scan
+one. Python and JavaScript projects do not need it.
+
+---
+
+## Configuration
+
+| File | What it holds |
+| --- | --- |
+| `.env` | The API key and machine-local settings. Copy `.env.example`. Never committed. |
+| `config/sastrike.yaml` | Which files are scanned, budgets, the UI port, limits for live checks. |
+| `config/models.yaml` | The model used by each agent, and the price table used for estimates. |
+| `config/engines.yaml` | Which static-analysis engines run. |
+| `config/targets.yaml` | Per-project overrides, such as a larger budget. |
+
+Only the `.env` file in the Sastrike folder is read. A `.env` in the project you scan is ignored.
+
+Model names and prices change. Check them against your account with `sastrike models list` before
+you trust an estimate.
+
+### Where things are stored
+
+- `runs/<run_id>/`: everything about one scan, including findings, the report and the event log.
+- `kb/`: your approve and reject decisions.
+- `targets/`: uploaded projects.
+- `~/.sastrike/`: the web UI account, and the downloaded Opengrep binary and rules.
+
+The first three are ignored by git.
+
+With Docker, all of these live together in the data volume. Outside Docker, setting
+`SASTRIKE_DATA_DIR` to a folder does the same.
+
+---
+
+## Command line
+
+Everything the web UI does is also available from the terminal, along with features the UI does
+not have yet.
+
+```sh
+uv run sastrike analysis-set <folder>        # which files would be scanned, and why others are skipped
+uv run sastrike scan <folder> --dry-run      # cost estimate only; no model call
+uv run sastrike scan <folder>                # full scan; asks for consent first
+uv run sastrike scan <folder> --smoke        # same, with a 1 USD limit
+uv run sastrike resume <run_id>              # continue a paused or interrupted scan
+uv run sastrike approve <run_id>             # approve or reject findings
+uv run sastrike ui reset-account             # forgot the web UI password
+```
+
+| Command | Purpose |
+| --- | --- |
+| `sastrike index` | Build the code index only. No AI. |
+| `sastrike coverage` | Show which files were analysed, skipped or failed to parse. |
+| `sastrike query` | Look up routes, flows and files in a scan's index. |
+| `sastrike runs list`, `runs show` | Inspect past scans. |
+| `sastrike kb` | Review the decisions you made on findings, and the lessons kept from them. |
+| `sastrike research` | Look up new vulnerabilities for your stack and suggest rules. |
+| `sastrike live` | Confirm a finding against a running copy of an application you own. |
+| `sastrike eval` | Score a scan against an answer key. See `targets/README.md`. |
+
+Run `uv run sastrike <command> --help` for the options of any command.
+
+---
+
+## Development
+
+```sh
+uv run pytest -q
+uv run ruff check src tests
+```
+
+The tests make no network calls and need no API key. Tests that need Docker are skipped when
+Docker is not running. The tests check secret detection with fake, secret-shaped values that are
+built while the tests run (see `tests/fake_secrets.py`); none of them is a real credential.
+
+## Architecture
+
+```
+src/sastrike/contracts/     shared data shapes: findings, events, agent messages
+src/sastrike/target/        project loading, stack detection, file selection
+src/sastrike/engine/        static-analysis engines and SARIF import/export
+src/sastrike/index/         the code index: routes, flows, feature slices
+src/sastrike/redaction/     secret redaction and the consent prompt
+src/sastrike/router/        model routing per agent
+src/sastrike/governor/      cost estimates and spending limits
+src/sastrike/agents/        the SAST and Auditor agents
+src/sastrike/validation/    checks each finding against the real source
+src/sastrike/orchestrator/  scan folders, checkpoints, resume, approvals, the scan lock
+src/sastrike/kb/            memory of your decisions, rule adoption
+src/sastrike/research/      vulnerability research
+src/sastrike/live/          live checks
+src/sastrike/report/        Markdown and SARIF reports
+src/sastrike/dashboard/     the web UI: server, account, uploads, scan manager, pages
+rules/sastrike/             Opengrep rules written for Sastrike
+sidecars/                   PHP and TypeScript code readers
+```
+
+The web UI is plain HTML, CSS and JavaScript modules served by the same Python process. It has no
+build step and loads nothing from the internet.
+
+---
+
+## Security
+
+Sastrike reads code it does not trust and holds an API key that costs money, so the UI is built
+with both in mind.
+
+- **Local only.** The server binds to `127.0.0.1` and refuses any other host. In Docker it
+  listens inside the container and the compose file publishes the port on `127.0.0.1` only.
+- **Requests from other sites are refused.** Every API call needs a token that only the Sastrike
+  page can read, and every change needs the page's own origin. A request without them is refused
+  before its body is read.
+- **One account.** The password is stored as a scrypt hash. Sign-in is limited to five wrong
+  attempts a minute. The account protects the page; it does not encrypt your files.
+- **Uploads are treated as hostile.** Paths that leave the upload folder, links, oversized archives
+  and colliding names are rejected, and nothing from an upload is executed.
+- **Scanned text stays text.** Finding titles, snippets and file names are never inserted into the
+  page as markup, and a content security policy blocks inline scripts.
+- **The key is never shown.** It is saved in a file only you can read and is not returned by any
+  request or written to a log.
+
+`sastrike live` sends real requests to a running application to confirm a finding. Use it only on
+applications you own or are authorised to test. It refuses targets that are not registered, keeps
+to the registered origin, limits its request rate, and logs every request it makes.
+
+---
+
+## Limits and disclaimer
+
+- Sastrike finds candidate vulnerabilities. It does not prove that a project is free of them.
+- AI findings can be wrong. Treat a report as input to a review.
+- Scans cost money. Check the estimate before you agree.
+- Scan only code you have the right to analyse, and run live checks only against systems you are
+  authorised to test. You are responsible for how you use this tool.
+
+---
+
+## License
+
+MIT. See [LICENSE](LICENSE).

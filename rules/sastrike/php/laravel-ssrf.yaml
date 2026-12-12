@@ -1,0 +1,67 @@
+rules:
+  - id: sastrike.laravel.ssrf.http-client
+    mode: taint
+    message: >-
+      A request-controlled URL is passed to Laravel's HTTP client (Http::get/post/put/delete/...),
+      allowing server-side request forgery: the app can be made to issue requests to internal hosts
+      chosen by the attacker. Validate the destination against an allow-list of known hosts.
+    severity: ERROR
+    languages: [php]
+    metadata:
+      category: security
+      cwe: ["CWE-918: Server-Side Request Forgery (SSRF)"]
+      owasp: ["A10:2021"]
+      confidence: HIGH
+      likelihood: MEDIUM
+      impact: HIGH
+      references:
+        - https://cwe.mitre.org/data/definitions/918.html
+      technology: [laravel]
+    pattern-sources:
+      - pattern: $request->input(...)
+      - pattern: $request->get(...)
+      - pattern: $request->all()
+      - pattern: $request->query(...)
+      - pattern: $request->post(...)
+      - pattern: $request->route(...)
+      - pattern: $request->header(...)
+      - pattern: $request->cookie(...)
+      - pattern: $request->getContent()
+      - pattern: $request->json(...)
+      - pattern: $request->file(...)
+      - pattern: request(...)
+      - pattern: Request::input(...)
+      - pattern: $request->$ATTR
+    pattern-sanitizers:
+      - pattern: (int) $X
+      - pattern: intval(...)
+      - pattern: e(...)
+      - pattern: htmlspecialchars(...)
+      - pattern: escapeshellarg(...)
+      - pattern: basename(...)
+    pattern-sinks:
+      # Direct calls: Http::get($url), Http::post($url, ...), ...
+      - pattern: Http::get($URL)
+        focus-metavariable: $URL
+      - pattern: Http::post($URL, ...)
+        focus-metavariable: $URL
+      - pattern: Http::put($URL, ...)
+        focus-metavariable: $URL
+      - pattern: Http::delete($URL, ...)
+        focus-metavariable: $URL
+      - pattern: Http::patch($URL, ...)
+        focus-metavariable: $URL
+      # Fluent chains: Http::timeout(5)->get($url), Http::withToken(...)->withHeaders(...)->get($url), ...
+      # $M(...) matches any single intermediate builder call (timeout/withToken/withHeaders/retry/...).
+      - pattern: Http::$M(...)->get($URL)
+        focus-metavariable: $URL
+      - pattern: Http::$M(...)->post($URL, ...)
+        focus-metavariable: $URL
+      - pattern: Http::$M(...)->put($URL, ...)
+        focus-metavariable: $URL
+      - pattern: Http::$M(...)->delete($URL, ...)
+        focus-metavariable: $URL
+      - pattern: Http::$M(...)->patch($URL, ...)
+        focus-metavariable: $URL
+      - pattern: Http::$M1(...)->$M2(...)->get($URL)
+        focus-metavariable: $URL

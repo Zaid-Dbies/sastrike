@@ -1,0 +1,83 @@
+# Per-agent model routing + price table. Change models/providers HERE, not in code.
+# Providers: "openai" (also any OpenAI-compatible endpoint via OPENAI_BASE_URL), "anthropic" (stub),
+#            "local" (OpenAI-compatible local server, e.g. Ollama/vLLM — same adapter, different base_url).
+# temperature is sent only if the model accepts it; reasoning_effort only for reasoning-class models.
+# NOTE: verify model ids against your key with `sastrike models list` — ids drift; this file is the only place to change them.
+
+agents:
+  sast:                  # strongest reasoning model. gpt-5.5 = 4x the price of gpt-5; swap here if cost matters more.
+    provider: openai
+    model: gpt-5.5
+    temperature: 0
+    reasoning_effort: high
+    max_output_tokens: 16000
+  auditor:
+    provider: openai
+    model: gpt-5.5
+    temperature: 0
+    reasoning_effort: high
+    max_output_tokens: 16000
+  report:
+    provider: openai
+    model: gpt-5.4-mini
+    temperature: 0.2
+    max_output_tokens: 8000
+  researcher:
+    provider: openai
+    model: gpt-5.4-mini
+    temperature: 0
+    max_output_tokens: 8000
+  pt:
+    provider: openai
+    model: gpt-5.4
+    temperature: 0
+    reasoning_effort: medium
+    max_output_tokens: 8000
+  orchestrator:          # cheap: planning/partitioning glue only
+    provider: openai
+    model: gpt-5.4-nano
+    temperature: 0
+    max_output_tokens: 4000
+  live-verify:           # `sastrike live verify`: plan + judge one finding at a time; cheap model is fine
+    provider: openai
+    model: gpt-5.4-mini
+    temperature: 0
+    max_output_tokens: 4000
+
+# USD per 1M tokens (standard tier, from developers.openai.com/api/docs/pricing on 2026-09-22).
+# Update when OpenAI changes prices; telemetry records what THIS table said at run time. Longest-prefix match.
+prices:
+  gpt-5.5-pro:  {input: 30.00, cached_input: 30.00, output: 180.00}
+  gpt-5.5:      {input: 5.00,  cached_input: 0.50,  output: 30.00}
+  gpt-5.4-mini: {input: 0.75,  cached_input: 0.075, output: 4.50}
+  gpt-5.4-nano: {input: 0.20,  cached_input: 0.02,  output: 1.25}
+  gpt-5.4:      {input: 2.50,  cached_input: 0.25,  output: 15.00}
+  gpt-5.2:      {input: 1.75,  cached_input: 0.175, output: 14.00}
+  gpt-5.1:      {input: 1.25,  cached_input: 0.125, output: 10.00}
+  gpt-5-mini:   {input: 0.25,  cached_input: 0.025, output: 2.00}
+  gpt-5-nano:   {input: 0.05,  cached_input: 0.005, output: 0.40}
+  gpt-5:        {input: 1.25,  cached_input: 0.125, output: 10.00}
+
+# Which models reject `temperature` / accept `reasoning`. Prefix match.
+reasoning_model_prefixes: ["gpt-5", "o1", "o3", "o4"]
+temperature_unsupported_prefixes: ["gpt-5", "o1", "o3", "o4"]
+
+# Estimator: how many times each agent reads the analysis set, and output ratio. Calibrated by telemetry.
+# When the caller passes `slice_tokens` to estimate() (once real FeatureSlice est_tokens exist),
+# `input_multiplier` below is still used, but against (slice_tokens + sweep_tokens) instead of
+# aset.included_tokens for sast; auditor's input is then derived as 0.15 x the sast input (its own
+# input_multiplier is unused in that path); report's input is 4k tokens per 15 (expected_findings) findings
+# instead of a multiplier of the whole analysis set. See governor/estimator.py:estimate() docstring.
+estimator:
+  # MEASURED on a full scan of a mid-size Laravel app, not guessed. Two effects the first cut missed:
+  #  1. every tool-calling turn RE-SENDS the whole conversation, so input is multiplied by the number of
+  #     turns (~3-4 per slice) plus the tool results themselves;
+  #  2. the Auditor reads MORE than the scanner, not less — it re-reads a +/-20 line window around every
+  #     finding in every cluster, so it is ~1.3x the scanner's input, not 0.15x.
+  # `auditor.input_multiplier` is interpreted as a fraction OF THE SAST INPUT when slice_tokens is given.
+  passes:
+    sast: {input_multiplier: 10.8, output_ratio: 0.13}      # 647k actual in / 59.8k slice tokens
+    auditor: {input_multiplier: 1.3, output_ratio: 0.10}    # 832k actual in / 647k sast in
+    report: {input_multiplier: 0.05, output_ratio: 0.5}
+    live-verify: {input_multiplier: 1.0, output_ratio: 0.2} # NOT YET CALIBRATED — replaces the old n x $0.02 guess; self-corrects via calibration.json once real live-verify runs feed it
+  fixed_overhead_tokens: 6000    # system prompts, schemas, index summaries

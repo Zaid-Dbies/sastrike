@@ -1,0 +1,74 @@
+"""Running inside the Docker image (`SASTRIKE_CONTAINER=1`, set by the image itself).
+
+Inside a container the server has to listen on every interface of the container, or the published port
+reaches nothing. Who can reach that port is then decided by how it is published (the compose file
+publishes it on 127.0.0.1 only). The address shown to the person stays the local one."""
+
+from __future__ import annotations
+
+from sastrike.config import load_config
+from sastrike.dashboard import server as server_mod
+from sastrike.dashboard import setup_checks
+
+
+def test_outside_a_container_the_server_listens_on_loopback_only(monkeypatch) -> None:
+    monkeypatch.delenv("SASTRIKE_CONTAINER", raising=False)
+    cfg, _, _ = load_config()
+    assert server_mod.bind_host(cfg) == "127.0.0.1"
+
+
+def test_inside_a_container_it_listens_on_all_container_interfaces(monkeypatch) -> None:
+    monkeypatch.setenv("SASTRIKE_CONTAINER", "1")
+    cfg, _, _ = load_config()
+    assert server_mod.bind_host(cfg) == "0.0.0.0"
+    assert server_mod.public_url(cfg) == f"http://127.0.0.1:{cfg.dashboard.port}"
+
+
+def test_any_other_value_does_not_switch_it_on(monkeypatch) -> None:
+    monkeypatch.setenv("SASTRIKE_CONTAINER", "yes please")
+    cfg, _, _ = load_config()
+    assert server_mod.bind_host(cfg) == "127.0.0.1"
+
+
+def test_in_a_container_without_docker_the_php_hint_names_the_php_add_on(monkeypatch) -> None:
+    monkeypatch.setenv("SASTRIKE_CONTAINER", "1")
+    row = setup_checks.engine_row("php_parser", False, "docker not found on PATH")
+    assert row["detail"] == "PHP scanning is switched off in this container."
+    assert row["fix"] == setup_checks.CONTAINER_PHP_FIX
+    assert "docker-compose.php.yml" in row["fix"]
+
+
+def test_in_a_container_a_missing_tools_image_also_points_at_the_add_on(monkeypatch) -> None:
+    monkeypatch.setenv("SASTRIKE_CONTAINER", "1")
+    row = setup_checks.engine_row("psalm", False, "image not present: sastrike/php-tools:8.3")
+    assert row["fix"] == setup_checks.CONTAINER_PHP_FIX
+    assert "uv run" not in row["fix"]
+
+
+def test_in_a_container_docker_itself_is_described_as_optional(monkeypatch) -> None:
+    monkeypatch.setenv("SASTRIKE_CONTAINER", "1")
+    monkeypatch.setattr(setup_checks.shutil, "which", lambda _name: None)
+    state = setup_checks.docker_state()
+    assert state["ok"] is False and "PHP add-on" in state["detail"]
+
+
+def test_the_shown_address_uses_the_port_the_container_is_published_on(monkeypatch) -> None:
+    monkeypatch.setenv("SASTRIKE_CONTAINER", "1")
+    monkeypatch.setenv("SASTRIKE_PUBLIC_PORT", "9000")
+    cfg, _, _ = load_config()
+    assert server_mod.public_url(cfg) == "http://127.0.0.1:9000"
+
+
+def test_a_nonsense_published_port_is_ignored(monkeypatch) -> None:
+    monkeypatch.setenv("SASTRIKE_CONTAINER", "1")
+    for bad in ("", "abc", "0", "70000", "80; rm"):
+        monkeypatch.setenv("SASTRIKE_PUBLIC_PORT", bad)
+        cfg, _, _ = load_config()
+        assert server_mod.public_url(cfg) == f"http://127.0.0.1:{cfg.dashboard.port}"
+
+
+def test_outside_a_container_the_published_port_setting_does_nothing(monkeypatch) -> None:
+    monkeypatch.delenv("SASTRIKE_CONTAINER", raising=False)
+    monkeypatch.setenv("SASTRIKE_PUBLIC_PORT", "9000")
+    cfg, _, _ = load_config()
+    assert server_mod.public_url(cfg) == f"http://{cfg.dashboard.host}:{cfg.dashboard.port}"

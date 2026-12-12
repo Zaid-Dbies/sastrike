@@ -1,0 +1,11 @@
+services:
+  db:
+    image: mysql:8
+    environment:
+      user: app
+      password: CANARY_YAML_1
+      DB_PASSWORD: supersecretcanary
+  cache:
+    image: redis:7
+    environment:
+      - REDIS_PASSWORD=rootpasswordcanary

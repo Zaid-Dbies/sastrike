@@ -1,0 +1,14 @@
+<?php
+
+return [
+    'mailgun' => [
+        'domain' => env('MAILGUN_DOMAIN'),
+        'secret' => env('MAILGUN_SECRET'),
+    ],
+
+    // NOTE: fake, pattern-matching only — not a real Stripe key.
+    'stripe' => [
+        'key' => 'pk_test_fakefakefakefakefakefake',
+        'secret' => '@@STRIPE_STYLE_KEY@@',
+    ],
+];

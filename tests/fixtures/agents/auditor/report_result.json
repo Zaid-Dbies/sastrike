@@ -1,0 +1,14 @@
+{
+  "executive_summary": "1 critical finding was approved this run: unauthenticated SQL injection in the user lookup endpoint. No findings are outstanding for manual/dynamic review.",
+  "items": [
+    {
+      "fingerprint": "REPLACE_WITH_REAL_FINGERPRINT",
+      "headline": "Your user lookup page lets an attacker read or modify any data in the database",
+      "what_happens": "The /user/{id} endpoint builds a SQL query by gluing the id straight into the query text. An attacker can send a crafted id value that changes the query itself, letting them read other users' data or worse.",
+      "why_it_matters": "This endpoint is unauthenticated, so anyone on the internet can try it. A successful attack can expose or corrupt every row in the users table.",
+      "how_to_fix": "Replace the concatenated DB::select(\"... \" . $id) call with a parameterized query: DB::select('SELECT * FROM users WHERE id = ?', [$id]).",
+      "references": ["https://owasp.org/Top10/A03_2021-Injection/", "CWE-89"]
+    }
+  ],
+  "notes": null
+}

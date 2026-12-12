@@ -1,0 +1,41 @@
+# Sastrike engine registry, read by registry.py. To add an engine, add its own section here.
+# `enabled: false` or an engine irrelevant to the
+# detected stacks (e.g. php_parser with no PHP present) is skipped by registry.build_adapters().
+engines:
+  treesitter: { enabled: true }
+  php_parser: { enabled: true } # docker
+  laravel: { enabled: true } # python-side semantics over php_parser output
+  psalm: { enabled: true, taint: true, level: 4, timeout_s: 1800 }
+  phpstan: { enabled: true, level: 5, larastan: true, timeout_s: 600, emit_findings: false }
+  progpilot: { enabled: false, timeout_s: 900 } # no Laravel signatures (0 findings on two Laravel test targets, 9.5 min on the larger one); enable for plain-PHP targets
+  blade: { enabled: true }
+  python_ast: { enabled: true }
+  bandit: { enabled: true }
+  tsapi: { enabled: true }
+  opengrep:
+    enabled: true
+    rulesets: [opengrep-rules, sastrike]
+    timeout_s: 1800
+    jobs: 4
+  sca:
+    enabled: true
+    timeout_s: 900
+    osv: { enabled: true, offline: false }
+
+docker:
+  php_image: sastrike/php-tools:8.3
+  allow_composer_install: always # ask | always | never. D3: composer runs INSIDE the container with network ON for this
+                                 # one step only; it sends dependency names/versions to Packagist (same class as osv.dev), never code.
+
+slices: { max_tokens: 60000, max_depth: 6 }
+
+# Live CVE checks (sastrike live verify). Read by sastrike.live.nuclei, NOT by the engine registry.
+# image: pinned by digest (multi-arch index of projectdiscovery/nuclei:v3.11.1);
+#        an image without @sha256: is refused. To upgrade: `docker buildx imagetools inspect <tag>`.
+# exclude_tags: intrusive, dos and fuzz are always excluded even if removed here.
+# Rate limit and per-request timeout come from sastrike.yaml `live:` (requests_per_second, request_timeout_s).
+nuclei:
+  image: "projectdiscovery/nuclei:v3.11.1@sha256:582d5546902e67052097cb2d07296c642d50a1afc5e44623cb038845df9a32eb"
+  exclude_tags: [intrusive, dos, fuzz]
+  timeout_s: 120        # wall clock for one container run
+  max_host_error: 3     # same as the safe client's 3-strikes site-hurt rule

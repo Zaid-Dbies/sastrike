@@ -1,0 +1,26 @@
+{
+  "verdicts": [
+    {
+      "cluster_id": "REPLACE_WITH_REAL_CLUSTER_ID",
+      "verdict": "true_positive",
+      "confidence": "high",
+      "canonical_fingerprint": "REPLACE_WITH_REAL_FINGERPRINT",
+      "duplicates": [],
+      "severity": "critical",
+      "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+      "reasoning": "The route parameter reaches DB::select via string concatenation with no binding and no validation rule constraining it.",
+      "mitigations_present": [],
+      "evidence_lines": [
+        {
+          "kind": "sink",
+          "path": "app/Http/Controllers/UserController.php",
+          "line": 16,
+          "snippet": "$rows = DB::select(\"SELECT * FROM users WHERE id = \" . $id . \" AND api_token = '\" . \"@@GH_TOKEN@@\" . \"'\");",
+          "note": null
+        }
+      ]
+    }
+  ],
+  "injection_attempts_seen": [],
+  "notes": null
+}

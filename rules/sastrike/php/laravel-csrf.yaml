@@ -1,0 +1,47 @@
+rules:
+  - id: sastrike.laravel.csrf.except-route
+    message: >-
+      A route pattern is listed in VerifyCsrfToken's $except array, disabling CSRF protection for
+      it. Confirm the route is genuinely safe to exempt (e.g. a signed webhook with its own
+      signature verification) — an exempted state-changing route is forgeable from any origin.
+    severity: WARNING
+    languages: [generic]
+    paths:
+      include:
+        - "*.php"
+    pattern-regex: "protected\\s+\\$except\\s*=\\s*\\[\\s*['\"]"
+    metadata:
+      category: security
+      cwe: ["CWE-352: Cross-Site Request Forgery (CSRF)"]
+      owasp: ["A01:2021"]
+      confidence: MEDIUM
+      likelihood: MEDIUM
+      impact: HIGH
+      references:
+        - https://cwe.mitre.org/data/definitions/352.html
+        - https://laravel.com/docs/csrf#csrf-excluding-uris
+      technology: [laravel]
+
+  - id: sastrike.laravel.csrf.validate-csrf-tokens-except
+    message: >-
+      A route pattern is listed in bootstrap/app.php's `$middleware->validateCsrfTokens(except: [...])`
+      (Laravel 11+'s replacement for VerifyCsrfToken::$except), disabling CSRF protection for it.
+      Confirm the route is genuinely safe to exempt (e.g. a signed webhook with its own signature
+      verification) — an exempted state-changing route is forgeable from any origin.
+    severity: WARNING
+    languages: [generic]
+    paths:
+      include:
+        - "**/bootstrap/app.php"
+    pattern-regex: "validateCsrfTokens\\(\\s*except\\s*:\\s*\\[\\s*['\"]"
+    metadata:
+      category: security
+      cwe: ["CWE-352: Cross-Site Request Forgery (CSRF)"]
+      owasp: ["A01:2021"]
+      confidence: HIGH
+      likelihood: MEDIUM
+      impact: HIGH
+      references:
+        - https://cwe.mitre.org/data/definitions/352.html
+        - https://laravel.com/docs/csrf#csrf-excluding-uris
+      technology: [laravel]
