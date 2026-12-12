@@ -4,7 +4,7 @@
 
 # Sastrike
 
-**Static analysis that checks its own findings.**
+**Next Generation of Static analysis that checks its own findings.**
 
 A source-code security scanner that runs on your own computer. Open-source engines map the code,
 AI agents review what they find, and each finding is checked against the real source before you see it.
