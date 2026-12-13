@@ -8,7 +8,7 @@
 # No ENTRYPOINT — every adapter passes its command explicitly (php /opt/php-index/dump.php ...,
 # psalm ..., phpstan ..., progpilot ...). Runs as a non-root user; the target is read-only.
 
-FROM php:8.3-cli-bookworm@sha256:013e2a0fab922e925d12c1546a58ab8ca4480ac22507894a1f18025707098414
+FROM php:8.3-cli-bookworm@sha256:013e2a0fab922e925d12c1546a58ab8ca4480ac22507894a1f18025707098414 AS base
 
 LABEL org.opencontainers.image.title="sastrike/php-tools" \
       org.opencontainers.image.description="PHP 8.3 CLI + nikic/php-parser sidecar + Psalm(taint)/PHPStan+Larastan/progpilot for Sastrike"
@@ -84,6 +84,26 @@ RUN useradd -m -u 10001 -s /usr/sbin/nologin sastrike \
     && chmod o+rx /root \
     && chmod -R a+rX /root/.composer
 
+# ---------------------------------------------------------------- the worker (Docker Compose)
+# The same tools, kept running as a service: Sastrike leaves jobs in a shared folder and this image's
+# worker.php runs them (see src/sastrike/engine/php/spool.py). /target, /out and /work are links the
+# worker points at the current job's folders. It starts as root with a few capabilities only (see
+# docker-compose.yml) so that every job can run as a separate user, `sastrike-job`, that cannot touch
+# the worker or the queue.
+FROM base AS worker
+RUN rmdir /target /out \
+    && ln -s /run/sastrike/target /target \
+    && ln -s /run/sastrike/out /out \
+    && ln -s /run/sastrike/work /work \
+    && useradd -M -u 10002 -s /usr/sbin/nologin sastrike-job \
+    && mkdir -p /php-work /php-composer \
+    && chown 10001:10001 /php-work /php-composer
+COPY docker/php-tools/worker.php /opt/sastrike-worker/worker.php
+WORKDIR /opt/php-index
+ENTRYPOINT ["php", "/opt/sastrike-worker/worker.php"]
+
+# ---------------------------------------------------------------- the tools image (default target)
+FROM base AS tools
 USER sastrike
 WORKDIR /opt/php-index
 

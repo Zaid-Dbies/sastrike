@@ -7,6 +7,15 @@
 #
 # Everything Sastrike keeps (your account, the API key, uploads, scans, your decisions) lives in the
 # `sastrike-data` volume, so it survives updates. `docker compose down -v` deletes it.
+#
+# Three containers start:
+#   sastrike      the web UI and the scan itself
+#   php-tools     Psalm, PHPStan and the PHP code reader. They load the project being scanned, so this
+#                 container has no network, a read-only system, and none of Sastrike's own data.
+#   php-composer  downloads the packages a PHP project names (composer, with plugins and scripts
+#                 off). It has a network but is never given the project's code.
+# Sastrike passes work to the two PHP containers through a shared folder each. It does not start
+# containers itself, so it is never given the Docker socket.
 
 services:
   sastrike:
@@ -19,8 +28,12 @@ services:
     environment:
       # Another port on your computer: SASTRIKE_PORT=9000 docker compose up
       SASTRIKE_PUBLIC_PORT: "${SASTRIKE_PORT:-8765}"
+      SASTRIKE_PHP_WORK: /php-work
+      SASTRIKE_PHP_COMPOSER: /php-composer
     volumes:
       - sastrike-data:/data
+      - php-work:/php-work
+      - php-composer:/php-composer
       # To scan a folder without zipping it, mount it read-only under /home/sastrike/projects and type
       # that path on the New scan screen:
       # - ~/code/my-project:/home/sastrike/projects/my-project:ro
@@ -30,6 +43,74 @@ services:
       - no-new-privileges:true
     restart: unless-stopped
     stop_grace_period: 30s
+    depends_on:
+      - php-tools
+      - php-composer
+
+  php-tools:
+    build:
+      context: .
+      dockerfile: docker/php-tools/Dockerfile
+      target: worker
+    image: sastrike/php-worker:8.3
+    command: ["/php-work", "tools"]
+    network_mode: none
+    read_only: true
+    tmpfs:
+      - /tmp:size=768m,mode=1777
+      - /run/sastrike:size=1m,mode=0755
+    volumes:
+      - php-work:/php-work
+    # The worker starts as root with only these, so that it can run each job as a separate user that
+    # cannot touch the worker, and take the job's files back afterwards. Jobs themselves get none.
+    user: "0:0"
+    cap_drop:
+      - ALL
+    cap_add:
+      - SETUID
+      - SETGID
+      - KILL
+      - CHOWN
+      - FOWNER
+      - DAC_OVERRIDE
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 3g
+    cpus: 2
+    pids_limit: 512
+    restart: unless-stopped
+    stop_grace_period: 5s
+
+  php-composer:
+    image: sastrike/php-worker:8.3
+    command: ["/php-composer", "composer"]
+    read_only: true
+    tmpfs:
+      - /tmp:size=256m,mode=1777
+      - /run/sastrike:size=1m,mode=0755
+    volumes:
+      - php-composer:/php-composer
+    user: "0:0"
+    cap_drop:
+      - ALL
+    cap_add:
+      - SETUID
+      - SETGID
+      - KILL
+      - CHOWN
+      - FOWNER
+      - DAC_OVERRIDE
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 2g
+    cpus: 2
+    pids_limit: 512
+    restart: unless-stopped
+    stop_grace_period: 5s
+    depends_on:
+      - php-tools
 
 volumes:
   sastrike-data:
+  php-work:
+  php-composer:

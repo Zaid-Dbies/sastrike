@@ -35,6 +35,28 @@ def data_dir_is_set() -> bool:
     return bool(os.environ.get("SASTRIKE_DATA_DIR", "").strip())
 
 
+def data_dir_problem() -> str | None:
+    """Why the data folder cannot be used, as a sentence for the person starting Sastrike; None when it
+    can (or when none is set). Checked before anything is read from it, so a folder the process cannot
+    enter is explained instead of ending in a stack trace."""
+    if not data_dir_is_set():
+        return None
+    root = data_root()
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+        usable = os.access(root, os.R_OK | os.W_OK | os.X_OK)
+    except OSError:
+        usable = False
+    if usable:
+        return None
+    return (
+        f"Sastrike cannot use its data folder {root}: permission denied. "
+        "The folder must belong to the user Sastrike runs as (user 10001 in the Docker image), and every "
+        "folder above it must be open to that user (a folder inside /root is not). "
+        "Fix the folder's owner, or set SASTRIKE_DATA_DIR to a folder that user can write."
+    )
+
+
 def in_container() -> bool:
     """True inside the Sastrike Docker image, which sets `SASTRIKE_CONTAINER=1` itself."""
     return os.environ.get("SASTRIKE_CONTAINER", "") == "1"

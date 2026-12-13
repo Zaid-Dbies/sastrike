@@ -147,3 +147,18 @@ def test_ui_stops_cleanly_when_the_process_is_asked_to_terminate(tmp_path: Path)
     assert proc.returncode == 0, out[-800:]
     assert "Sastrike stopped." in out
     assert "Traceback" not in out
+
+
+def test_ui_explains_a_data_folder_it_cannot_use_instead_of_crashing(monkeypatch, tmp_path: Path) -> None:
+    closed = tmp_path / "closed"
+    (closed / "data").mkdir(parents=True)
+    closed.chmod(0o000)
+    try:
+        monkeypatch.setenv("SASTRIKE_DATA_DIR", str(closed / "data"))
+        result = runner.invoke(cli_mod.app, ["ui", "--no-open"])
+    finally:
+        closed.chmod(0o700)
+    assert result.exit_code == 1
+    assert "cannot use its data folder" in result.output
+    assert "Traceback" not in result.output
+    assert not isinstance(result.exception, PermissionError)

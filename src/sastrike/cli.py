@@ -668,6 +668,12 @@ def _port_is_free(host: str, port: int) -> bool:
 
 
 def _run_web(port: int | None, *, control: bool, open_browser: bool) -> None:
+    from sastrike.config import data_dir_problem
+
+    problem = data_dir_problem()
+    if problem:
+        console.print(f"[red]error:[/red] {problem}", soft_wrap=True)
+        raise typer.Exit(code=1)
     cfg, _, _ = load_config()
     if port is not None:
         cfg.dashboard.port = port

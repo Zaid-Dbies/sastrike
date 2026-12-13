@@ -30,26 +30,35 @@ def test_any_other_value_does_not_switch_it_on(monkeypatch) -> None:
     assert server_mod.bind_host(cfg) == "127.0.0.1"
 
 
-def test_in_a_container_without_docker_the_php_hint_names_the_php_add_on(monkeypatch) -> None:
+def test_in_a_container_a_stopped_tools_container_is_named_with_the_one_command(monkeypatch) -> None:
+    from sastrike.engine.php import spool
+
     monkeypatch.setenv("SASTRIKE_CONTAINER", "1")
-    row = setup_checks.engine_row("php_parser", False, "docker not found on PATH")
-    assert row["detail"] == "PHP scanning is switched off in this container."
-    assert row["fix"] == setup_checks.CONTAINER_PHP_FIX
-    assert "docker-compose.php.yml" in row["fix"]
+    row = setup_checks.engine_row("php_parser", False, spool.NOT_RUNNING)
+    assert row["detail"] == "The PHP tools container is not running."
+    assert row["fix"] == setup_checks.CONTAINER_PHP_FIX == "docker compose up"
 
 
-def test_in_a_container_a_missing_tools_image_also_points_at_the_add_on(monkeypatch) -> None:
+def test_in_a_container_started_without_compose_the_hint_is_the_same(monkeypatch) -> None:
     monkeypatch.setenv("SASTRIKE_CONTAINER", "1")
-    row = setup_checks.engine_row("psalm", False, "image not present: sastrike/php-tools:8.3")
-    assert row["fix"] == setup_checks.CONTAINER_PHP_FIX
-    assert "uv run" not in row["fix"]
+    for detail in ("docker not found on PATH", "image not present: sastrike/php-tools:8.3"):
+        row = setup_checks.engine_row("psalm", False, detail)
+        assert row["detail"] == "The PHP tools container is not running."
+        assert row["fix"] == "docker compose up"
+        assert "uv run" not in row["fix"] and "docker.sock" not in row["fix"]
 
 
-def test_in_a_container_docker_itself_is_described_as_optional(monkeypatch) -> None:
+def test_in_a_container_docker_itself_is_not_needed(monkeypatch, tmp_path) -> None:
+    import time
+
     monkeypatch.setenv("SASTRIKE_CONTAINER", "1")
-    monkeypatch.setattr(setup_checks.shutil, "which", lambda _name: None)
+    monkeypatch.setenv("SASTRIKE_PHP_WORK", str(tmp_path))
     state = setup_checks.docker_state()
-    assert state["ok"] is False and "PHP add-on" in state["detail"]
+    assert state["ok"] is False and "PHP tools container is not running" in state["detail"]
+    (tmp_path / "spool").mkdir()
+    (tmp_path / "spool" / "alive").write_text(str(time.time()), encoding="utf-8")
+    state = setup_checks.docker_state()
+    assert state["ok"] is True and "own container" in state["detail"]
 
 
 def test_the_shown_address_uses_the_port_the_container_is_published_on(monkeypatch) -> None:

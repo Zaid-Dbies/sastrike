@@ -54,9 +54,8 @@ After that:
 4. **Review.** Approve or reject each finding.
 5. **Results.** Read the findings and download the report.
 
-You need Docker, and an OpenAI API key or any OpenAI-compatible endpoint. PHP projects need one
-more step, described under [Installation](#installation). To run Sastrike without Docker, see
-[From source](#from-source).
+You need Docker, and an OpenAI API key or any OpenAI-compatible endpoint. To run Sastrike without
+Docker, see [From source](#from-source).
 
 ---
 
@@ -175,8 +174,9 @@ docker compose up            # add -d to keep it running in the background
 docker compose logs sastrike # shows the first-run link again
 ```
 
-The image holds the web UI, the Python and JavaScript engines, Opengrep with its rules, and the
-dependency checker. The first build downloads these and takes a few minutes.
+This starts three containers. The first holds the web UI, the Python and JavaScript engines,
+Opengrep with its rules, and the dependency checker. The other two are for PHP projects and are
+described below. The first build downloads everything and takes several minutes.
 
 - **Your data** is kept in a Docker volume named `sastrike-data`: the account, the API key,
   uploads, scans and your decisions. It survives updates. `docker compose down -v` deletes it.
@@ -191,24 +191,24 @@ nowhere else. Leave it that way: Sastrike is built for one person on one machine
 
 #### PHP projects
 
-PHP code is analysed by Psalm, PHPStan and a Laravel-aware code reader, which run in a second
-container with no network and read-only access to the code. To start that container, Sastrike
-needs your computer's Docker socket, so this part is opt-in:
+PHP code is analysed by Psalm, PHPStan and a Laravel-aware code reader. PHPStan and Psalm load
+parts of the project they analyse, so they run away from Sastrike itself, in two containers that
+`docker compose up` starts for you:
 
-```sh
-docker compose -f docker-compose.yml -f docker-compose.php.yml up --build
-```
+- **`php-tools`** runs the analysis. It has no network, a read-only system, and none of Sastrike's
+  data (no API key, no account). Each job gets a copy of the code and runs as a separate
+  low-privilege user. After every job the container kills what is left running and empties its
+  scratch space.
+- **`php-composer`** downloads the packages a project names in `composer.json`, with composer
+  plugins and scripts switched off. It has a network, and it is given the composer files only,
+  never the code.
 
-Access to the Docker socket amounts to control of Docker on your computer. Sastrike uses it only
-to run its PHP tools image, but read the notes at the top of `docker-compose.php.yml` before you
-turn it on. Without it, a PHP project still gets the secret scan, the dependency check, the
-Opengrep rules and the AI review, with less of a code map behind them.
+Sastrike passes work to them through a shared folder each. It does not start containers itself,
+so it is not given the Docker socket.
 
-With the add-on, your data is kept in a folder (`~/sastrike-data` by default), and on Linux two
-setup commands are needed first. Both are explained in that file.
-
-The Docker setup was tested on macOS with Apple silicon. It has not yet been tested on a Linux or
-Intel machine.
+The Docker setup was tested on macOS with Apple silicon. An earlier version of `docker compose up`
+also ran on Linux (Kali, ARM64); the PHP containers have not yet been tested on Linux, and nothing
+has been tested on an Intel machine.
 
 ### From source
 
@@ -343,7 +343,8 @@ with both in mind.
 - **One account.** The password is stored as a scrypt hash. Sign-in is limited to five wrong
   attempts a minute. The account protects the page; it does not encrypt your files.
 - **Uploads are treated as hostile.** Paths that leave the upload folder, links, oversized archives
-  and colliding names are rejected, and nothing from an upload is executed.
+  and colliding names are rejected, and nothing from an upload is executed by Sastrike. The PHP
+  tools, which do load project code, run in their own container without a network.
 - **Scanned text stays text.** Finding titles, snippets and file names are never inserted into the
   page as markup, and a content security policy blocks inline scripts.
 - **The key is never shown.** It is saved in a file only you can read and is not returned by any

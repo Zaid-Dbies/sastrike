@@ -67,3 +67,45 @@ def test_the_account_follows_the_data_folder_unless_set_explicitly(monkeypatch, 
     assert account.default_path() == tmp_path / "data" / "account.json"
     monkeypatch.setenv("SASTRIKE_ACCOUNT_FILE", str(tmp_path / "mine.json"))
     assert account.default_path() == tmp_path / "mine.json"
+
+
+# ------------------------------------------------------------------ a data folder Sastrike cannot use
+
+
+def test_no_problem_when_no_data_folder_is_set(monkeypatch) -> None:
+    monkeypatch.delenv("SASTRIKE_DATA_DIR", raising=False)
+    assert config_mod.data_dir_problem() is None
+
+
+def test_no_problem_with_a_folder_it_can_write(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("SASTRIKE_DATA_DIR", str(tmp_path / "data"))
+    assert config_mod.data_dir_problem() is None
+    assert (tmp_path / "data").is_dir()
+
+
+def test_a_folder_behind_a_closed_parent_is_reported_in_plain_words(monkeypatch, tmp_path: Path) -> None:
+    """Seen on Linux when the data folder was put inside /root: that folder is closed to the
+    container's user, and Sastrike used to end in a stack trace."""
+    closed = tmp_path / "closed"
+    (closed / "data").mkdir(parents=True)
+    closed.chmod(0o000)
+    try:
+        monkeypatch.setenv("SASTRIKE_DATA_DIR", str(closed / "data"))
+        problem = config_mod.data_dir_problem()
+    finally:
+        closed.chmod(0o700)
+    assert problem is not None
+    assert str(closed / "data") in problem
+    assert "SASTRIKE_DATA" in problem and "10001" in problem
+
+
+def test_a_folder_it_cannot_write_is_reported(monkeypatch, tmp_path: Path) -> None:
+    data = tmp_path / "data"
+    data.mkdir()
+    data.chmod(0o500)
+    try:
+        monkeypatch.setenv("SASTRIKE_DATA_DIR", str(data))
+        problem = config_mod.data_dir_problem()
+    finally:
+        data.chmod(0o700)
+    assert problem is not None and str(data) in problem

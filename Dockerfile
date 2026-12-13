@@ -1,11 +1,10 @@
 # Sastrike in one image: the web UI, the Python and JavaScript engines, Opengrep with its pinned rules,
 # and the dependency checker. Build and run it with `docker compose up` (see the README).
 #
-# PHP projects need more: their tools run in a second, locked-down container. That piece is opt-in,
-# see docker-compose.php.yml.
+# The PHP tools are a second image (docker/php-tools/Dockerfile) that docker-compose.yml runs as its
+# own locked-down containers; this image only shares a folder with each of them.
 
 FROM node:22-bookworm-slim AS node
-FROM docker:28-cli AS dockercli
 FROM ghcr.io/astral-sh/uv:0.12.17 AS uv
 
 FROM python:3.12-slim-bookworm
@@ -31,12 +30,11 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl git tini \
     && rm -rf /var/lib/apt/lists/*
 
-# Node, for the TypeScript code reader. The Docker client is used only by the PHP add-on.
+# Node, for the TypeScript code reader.
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
 RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
     && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx
-COPY --from=dockercli /usr/local/bin/docker /usr/local/bin/docker
 COPY --from=uv /uv /usr/local/bin/uv
 
 RUN set -eu; \
@@ -52,8 +50,8 @@ RUN set -eu; \
 
 # The same user id the PHP tools container runs as, so both can read each other's files.
 RUN useradd --uid 10001 --create-home --shell /usr/sbin/nologin sastrike \
-    && mkdir -p /data /opt/sastrike-home \
-    && chown sastrike:sastrike /data /opt/sastrike-home
+    && mkdir -p /data /opt/sastrike-home /php-work /php-composer \
+    && chown sastrike:sastrike /data /opt/sastrike-home /php-work /php-composer
 
 WORKDIR /app
 COPY pyproject.toml uv.lock LICENSE ./

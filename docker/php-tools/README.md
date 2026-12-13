@@ -138,3 +138,23 @@ psalm --config=/out/psalm.xml --taint-analysis --output-format=sarif --report=/o
 phpstan analyse --configuration=/out/phpstan.neon --error-format=json --no-progress
 progpilot --configuration=/out/progpilot.json /target
 ```
+
+## Worker mode (Docker Compose)
+
+`docker-compose.yml` does not use `docker run` for these tools. It builds this Dockerfile's `worker`
+target and keeps two containers of it running: `php-tools` (no network) and `php-composer` (network,
+composer only). Sastrike leaves a job file in a folder it shares with each one, and `worker.php` runs
+it and writes the result back. The file layout is described at the top of
+`src/sastrike/engine/php/spool.py`.
+
+What the worker guarantees:
+
+- One job at a time. `/target`, `/out` and `/work` are links it points at the current job's folders.
+- It starts as root with six capabilities (SETUID, SETGID, KILL, CHOWN, FOWNER, DAC_OVERRIDE) and
+  nothing else. Every job runs as the separate user `sastrike-job` (10002) with no capabilities and
+  `no-new-privs`, so a job cannot signal the worker or read the job queue.
+- After each job it kills every other process in the container, empties `/tmp`, and hands the job's
+  folder back to Sastrike's user. The system itself is mounted read-only.
+
+Without `SASTRIKE_PHP_WORK` set (running from source), the tools are started with `docker run` as
+described above.

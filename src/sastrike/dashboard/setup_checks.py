@@ -19,8 +19,9 @@ INSTALL_HINT = "uv run sastrike engines install"
 
 
 DOCKER_FIX = "Start Docker, then reload this page"
-# Inside the Docker image the PHP tools are a separate, opt-in piece (see the README).
-CONTAINER_PHP_FIX = "docker compose -f docker-compose.yml -f docker-compose.php.yml up --build"
+# With Docker Compose the PHP tools run in their own container, started by the same command.
+CONTAINER_PHP_FIX = "docker compose up"
+CONTAINER_PHP_DOWN = "The PHP tools container is not running."
 _HOME_PATH = re.compile(r"/(?:Users|home)/[^/\s:]+")
 
 
@@ -32,10 +33,11 @@ def engine_row(name: str, ok: Any, detail: Any) -> dict:
         return {"name": name, "ok": True, "detail": "" if text.isdigit() else text[:160], "fix": ""}
     lowered = text.lower()
     if in_container():
-        if "image not present" in lowered or "no such image" in lowered:
-            return {"name": name, "ok": False, "detail": "The PHP tools have not been built yet.", "fix": CONTAINER_PHP_FIX}
-        if "docker" in lowered or "daemon" in lowered or "cannot connect" in lowered:
-            return {"name": name, "ok": False, "detail": "PHP scanning is switched off in this container.", "fix": CONTAINER_PHP_FIX}
+        if (
+            "not running" in lowered or "image not present" in lowered or "no such image" in lowered
+            or "docker" in lowered or "daemon" in lowered or "cannot connect" in lowered
+        ):
+            return {"name": name, "ok": False, "detail": CONTAINER_PHP_DOWN, "fix": CONTAINER_PHP_FIX}
         return {"name": name, "ok": False, "detail": _HOME_PATH.sub("~", text)[:160], "fix": ""}
     if "image not present" in lowered or "no such image" in lowered:
         # Docker is fine; the tools image just has not been built on this machine yet.
@@ -70,8 +72,13 @@ def engine_states(cfg: Any) -> list[dict]:
 
 
 def docker_state() -> dict:
-    if shutil.which("docker") is None and in_container():
-        return {"ok": False, "detail": "Not connected. Docker is needed only for PHP projects: start Sastrike with the PHP add-on to use it."}
+    if in_container():
+        from sastrike.engine.php import spool
+
+        tools = spool.tools_spool()
+        if tools is not None and tools.alive()[0]:
+            return {"ok": True, "detail": "Not needed here: the PHP tools run in their own container."}
+        return {"ok": False, "detail": f"{CONTAINER_PHP_DOWN} It is needed only for PHP projects. Start it with: {CONTAINER_PHP_FIX}"}
     if shutil.which("docker") is None:
         return {"ok": False, "detail": "Docker is not installed (needed only for PHP projects and live checks)"}
     try:

@@ -14,6 +14,7 @@ import asyncio
 import contextlib
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 import uuid
@@ -23,6 +24,7 @@ from typing import Any
 
 from sastrike.contracts.codeindex import CoverageEntry, CoverageStatus
 from sastrike.contracts.index import Language, Stack
+from sastrike.engine.php import spool as spool_mod
 from sastrike.logging import get_logger
 from sastrike.safe_fs import (
     DEFAULT_MAX_COPY_BYTES,
@@ -31,6 +33,7 @@ from sastrike.safe_fs import (
     confine,
     confined_copy,
     copy_tree_confined,
+    read_out_dir,
     safe_read_bytes,
     write_text_nofollow,
 )
@@ -197,6 +200,79 @@ async def _remove_graft_dir(graft_dir: Path) -> None:
     log.warning("php.docker.graft_copy_not_removed", path=str(graft_dir))
 
 
+# ------------------------------------------------------------------ worker mode (Docker Compose)
+# The tools run in a container that is already up (see engine/php/spool.py), so nothing is mounted:
+# what a job needs is copied into its folder on the shared volume and the results are copied back.
+
+_JOB_TARGET_EXCLUDE = frozenset({"node_modules", ".git"})
+
+
+def _copy_tree_links(src: Path, dst: Path) -> None:
+    """Copy a tree that Sastrike or its composer step wrote: directories and regular files are copied,
+    symlinks are recreated as symlinks (never followed), anything else (FIFOs, devices) is skipped."""
+    src, dst = Path(src), Path(dst)
+    if src.is_symlink() or not src.is_dir():
+        raise OSError(f"refusing to copy {src}: a symlink or not a directory")
+    dst.mkdir(parents=True, exist_ok=True)
+    stack = [(src, dst)]
+    while stack:
+        cur_src, cur_dst = stack.pop()
+        with os.scandir(cur_src) as entries:
+            for entry in entries:
+                out = cur_dst / entry.name
+                if entry.is_symlink():
+                    os.symlink(os.readlink(entry.path), out)
+                elif entry.is_dir(follow_symlinks=False):
+                    out.mkdir(exist_ok=True)
+                    stack.append((Path(entry.path), out))
+                elif entry.is_file(follow_symlinks=False):
+                    shutil.copy(entry.path, out, follow_symlinks=False)  # keeps the executable bit
+
+
+def _stage_job_target(target_root: Path, cache_dir: Path, dest: Path, target_writable: bool) -> None:
+    """The code a tools job will see as /target. Our own prepared copy (`target_writable`) is copied
+    as it is; the real target goes through the confined copy, and the downloaded packages are added
+    when the project ships none (the `docker run` path's vendor graft)."""
+    if target_writable:
+        _copy_tree_links(target_root, dest)
+        return
+    report = copy_tree_confined(target_root, dest, exclude_dirs=_JOB_TARGET_EXCLUDE)
+    if report.skipped:
+        log.warning("php.worker.target_copy_skipped_entries", count=len(report.skipped), sample=report.skipped[:5])
+    target_vendor = target_root / "vendor"
+    vendor_cache = cache_dir / "vendor"
+    if not target_vendor.exists() and not target_vendor.is_symlink() and vendor_cache.is_dir():
+        _copy_tree_links(vendor_cache, dest / "vendor")
+
+
+def _collect_job_out(job_out: Path, out_dir: Path) -> None:
+    """Bring a job's output folder back: regular files only (a symlink or special file the tool left
+    there is refused by `read_out_dir`), each written beside its destination and moved into place."""
+    job_out, out_dir = Path(job_out), Path(out_dir)
+    for src in read_out_dir(job_out):
+        rel = src.relative_to(job_out)
+        dest = out_dir / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        if dest.is_symlink() or dest.is_dir():
+            continue
+        tmp = dest.with_name(f".{dest.name}.{uuid.uuid4().hex[:8]}.tmp")
+        try:
+            shutil.copyfile(src, tmp, follow_symlinks=False)
+            os.replace(tmp, dest)
+        finally:
+            with contextlib.suppress(OSError):
+                tmp.unlink()
+
+
+def _replace_tree(src: Path, dst: Path) -> None:
+    """Make `dst` a copy of `src` (links kept as links), replacing what was there."""
+    if dst.is_symlink():
+        dst.unlink()
+    elif dst.exists():
+        shutil.rmtree(dst)
+    _copy_tree_links(src, dst)
+
+
 def _composer_cmd(work_dir: Path, image: str, composer_args: list[str], extra_mounts: list[str] | None = None) -> list[str]:
     """`docker run` for one composer step: only the scratch `work_dir` is mounted (read-write, it is
     ours), never the target; runs as the image's non-root user; plugins and scripts are off."""
@@ -303,6 +379,9 @@ class PhpToolbox:
 
     def available(self) -> tuple[bool, str]:
         """(ok, version-or-reason). Never raises. Does NOT build the image."""
+        tools = spool_mod.tools_spool()
+        if tools is not None:
+            return tools.alive()
         try:
             r = subprocess.run(
                 ["docker", "version", "--format", "{{.Server.Version}}"],
@@ -336,7 +415,7 @@ class PhpToolbox:
         """If the image is missing and build=True, build it from docker/php-tools/Dockerfile
         using the repo root as context. Never builds implicitly — the caller opts in."""
         ok, msg = self.available()
-        if ok or not build:
+        if ok or not build or spool_mod.worker_mode():
             return ok, msg
 
         repo_root = _repo_root()
@@ -401,6 +480,10 @@ class PhpToolbox:
         out_dir.mkdir(parents=True, exist_ok=True)
         target_root = Path(target_root)
         cache_dir = Path(cache_dir)
+        tools = spool_mod.tools_spool()
+        if tools is not None:
+            # No network in that container at all, so `network` has nothing to switch on.
+            return await self._run_in_worker(tools, args, target_root, out_dir, cache_dir, timeout_s, env, target_writable)
 
         # A stable, unique container name so a timeout can `docker kill` the CONTAINER itself, not
         # just the local `docker run` CLI process — killing the CLI process alone leaves the
@@ -455,6 +538,79 @@ class PhpToolbox:
         finally:
             if graft_dir is not None:
                 await _remove_graft_dir(graft_dir)
+
+    async def _run_in_worker(
+        self, tools: spool_mod.Spool, args: list[str], target_root: Path, out_dir: Path, cache_dir: Path,
+        timeout_s: int, env: dict[str, str] | None, target_writable: bool,
+    ) -> tuple[int, str, str]:
+        """run() when the tools container is already up: a copy of the code and of the output folder
+        go into the job's folder, the tool runs there, and the output is copied back."""
+        alive, why = tools.alive()
+        if not alive:
+            return -1, "", why
+        job_id, job_dir = tools.new_job()
+        try:
+            try:
+                # cache_dir/target-copy and cache_dir/vendor are rebuilt under this lock by whichever
+                # tool gets there first (psalm and phpstan run side by side); copy them under it too.
+                async with _vendor_prep_lock(cache_dir):
+                    await asyncio.to_thread(_stage_job_target, target_root, cache_dir, job_dir / "target", target_writable)
+                await asyncio.to_thread(copy_tree_confined, out_dir, job_dir / "out")
+            except (OSError, UnsafePathError) as exc:
+                return -1, "", f"could not prepare the code for the PHP tools: {exc}"
+            log.debug("php.worker.run", args=args, timeout_s=timeout_s)
+            code, out, err = await tools.run(
+                job_id, args, links={"target": "target", "out": "out"}, env=env, timeout_s=timeout_s
+            )
+            await asyncio.to_thread(_collect_job_out, job_dir / "out", out_dir)
+            return code, out, err
+        finally:
+            await asyncio.to_thread(tools.remove_job, job_id)
+
+    async def _composer(
+        self, work_dir: Path, composer_args: list[str], *, timeout_s: int, name_prefix: str, vendor_dir: Path | None = None,
+    ) -> tuple[int, str, str]:
+        """One composer step over the scratch `work_dir` (never the target), plugins and scripts off.
+        `vendor_dir`, when given, is where the installed vendor/ ends up instead of `work_dir/vendor`."""
+        composer = spool_mod.composer_spool()
+        if spool_mod.worker_mode():
+            if composer is None:
+                return -1, "", "the package download container is not set up (SASTRIKE_PHP_COMPOSER)"
+            return await self._composer_in_worker(composer, work_dir, composer_args, timeout_s, vendor_dir)
+        cmd = _composer_cmd(
+            work_dir, self.image, composer_args,
+            extra_mounts=[f"{vendor_dir}:/work/vendor"] if vendor_dir is not None else None,
+        )
+        return await self._exec(cmd, timeout_s=timeout_s, name_prefix=name_prefix)
+
+    async def _composer_in_worker(
+        self, composer: spool_mod.Spool, work_dir: Path, composer_args: list[str], timeout_s: int, vendor_dir: Path | None,
+    ) -> tuple[int, str, str]:
+        alive, why = composer.alive()
+        if not alive:
+            return -1, "", why.replace("PHP tools container", "package download container")
+        job_id, job_dir = composer.new_job()
+        work = job_dir / "work"
+        try:
+            try:
+                await asyncio.to_thread(_copy_tree_links, work_dir, work)
+            except OSError as exc:
+                return -1, "", f"could not stage the composer project: {exc}"
+            code, out, err = await composer.run(
+                job_id, ["composer", *composer_args, "--no-plugins", "--no-scripts"],
+                links={"work": "work"}, cwd="/work", timeout_s=timeout_s,
+            )
+            if code == 0:
+                try:
+                    if vendor_dir is not None:
+                        await asyncio.to_thread(_replace_tree, work / "vendor", vendor_dir)
+                    else:
+                        await asyncio.to_thread(_replace_tree, work, work_dir)
+                except OSError as exc:
+                    return -1, out, f"could not copy the downloaded packages back: {exc}"
+            return code, out, err
+        finally:
+            await asyncio.to_thread(composer.remove_job, job_id)
 
     async def _launch(
         self, cmd: list[str], container_name: str, args: list[str], timeout_s: int
@@ -551,9 +707,9 @@ class PhpToolbox:
         except (ValueError, OSError) as exc:
             return -1, "", f"could not stage composer project: {exc}"
         (work_dir / "vendor").mkdir(exist_ok=True)
-        cmd = _composer_cmd(
+        log.info("php.docker.composer_install", target=str(target_root), network=True)
+        return await self._composer(
             work_dir,
-            self.image,
             [
                 "install", "--no-dev", "--no-interaction", "--prefer-dist",
                 # Static analysis never executes the target's code, so a missing PHP extension the
@@ -562,10 +718,8 @@ class PhpToolbox:
                 # common ones (gd, exif — see Dockerfile); this is the safety net for the rest.
                 "--ignore-platform-reqs",
             ],
-            extra_mounts=[f"{vendor_cache}:/work/vendor"],
+            timeout_s=timeout_s, name_prefix="sastrike-php-composer", vendor_dir=vendor_cache,
         )
-        log.info("php.docker.composer_install", target=str(target_root), network=True)
-        return await self._exec(cmd, timeout_s=timeout_s, name_prefix="sastrike-php-composer")
 
     # ---------------------------------------------------------------- target-compatible analysis vendor
     # (psalm/plugin-laravel + larastan, resolved against the TARGET's own composer.json/lock —
@@ -649,24 +803,23 @@ class PhpToolbox:
         if made:
             log.info("php.docker.classmap_dirs_created", dirs=made)
 
-        install_cmd = _composer_cmd(
-            analysis_dir, self.image,
-            ["install", "--no-interaction", "--prefer-dist", "--ignore-platform-reqs"],
-        )
         log.info("php.docker.prepare_analysis_vendor.install", target=str(target_root), network=True)
-        rc, out, err = await self._exec(install_cmd, timeout_s=timeout_s, name_prefix="sastrike-php-vendoranalysis")
+        rc, out, err = await self._composer(
+            analysis_dir, ["install", "--no-interaction", "--prefer-dist", "--ignore-platform-reqs"],
+            timeout_s=timeout_s, name_prefix="sastrike-php-vendoranalysis",
+        )
         if rc != 0:
             return False, f"composer install (analysis vendor) failed: {(err or out)[:1500]}", None
 
-        require_cmd = _composer_cmd(
-            analysis_dir, self.image,
+        log.info("php.docker.prepare_analysis_vendor.require", target=str(target_root), network=True)
+        rc2, out2, err2 = await self._composer(
+            analysis_dir,
             [
                 "require", "--dev", "--no-interaction", "--with-all-dependencies",
                 "psalm/plugin-laravel:^3", "larastan/larastan:^3", "vimeo/psalm:^6", "phpstan/phpstan:^2",
             ],
+            timeout_s=timeout_s, name_prefix="sastrike-php-vendoranalysis",
         )
-        log.info("php.docker.prepare_analysis_vendor.require", target=str(target_root), network=True)
-        rc2, out2, err2 = await self._exec(require_cmd, timeout_s=timeout_s, name_prefix="sastrike-php-vendoranalysis")
         if rc2 != 0:
             return False, f"composer require (analysis tools) failed: {(err2 or out2)[:1500]}", None
 
@@ -746,6 +899,9 @@ class PhpToolbox:
 
     def tool_version(self, *cmd_and_args: str, timeout_s: int = 30) -> str | None:
         cache_key = " ".join(cmd_and_args)
+        tools = spool_mod.tools_spool()
+        if tools is not None:
+            return tools.version(cache_key)
         if cache_key in self._version_cache:
             return self._version_cache[cache_key]
         version: str | None = None
