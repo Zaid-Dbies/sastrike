@@ -50,13 +50,51 @@ export function mount(root) {
       return;
     }
 
-    const keyInput = h("input", { type: "password", autocomplete: "off", placeholder: "Paste your OpenAI API key", "aria-label": "API key" });
+    // Which AI service, which model, and its key. An older server sends no provider list: then only
+    // the key box is shown, as before.
+    const providers = state.providers || [];
+    const byProvider = new Map(providers.map((p) => [p.name, p]));
+    const providerSelect = providers.length
+      ? h("select", { "aria-label": "AI provider", disabled: !!state.provider_locked }, providers.map((p) => h("option", { value: p.name, text: p.label, selected: p.name === state.provider })))
+      : null;
+    const modelList = h("datalist", { id: "model-names" });
+    const modelInput = h("input", { type: "text", autocomplete: "off", spellcheck: "false", list: "model-names", "aria-label": "Model", value: state.model || "", disabled: !!state.model_locked });
+    const keyInput = h("input", { type: "password", autocomplete: "off", "aria-label": "API key" });
+    const choiceHint = h("p", { class: "muted" });
+    const chosen = () => (providerSelect ? byProvider.get(providerSelect.value) : null);
+    function showChoice() {
+      const p = chosen();
+      if (!p) {
+        keyInput.placeholder = "Paste your OpenAI API key";
+        return;
+      }
+      replace(modelList, p.models.map((m) => h("option", { value: m })));
+      modelInput.placeholder = p.needs_model ? "Model name (needed), as the provider lists it" : "Model (optional), for example " + (p.models[0] || "");
+      keyInput.placeholder = p.key === "missing" ? `Paste your ${p.label} API key` : p.key === "shell" ? `Key comes from your shell (${p.key_env})` : "Key saved. Paste a new one to replace it";
+      keyInput.disabled = p.key === "shell";
+      choiceHint.textContent = p.needs_model
+        ? `${p.label} has no built-in model list, so type the model to use. Your code goes to ${p.host}.`
+        : `Leave the model empty to use the recommended ones (${p.models.join(", ")}), or type one model to use it for every step. Your code goes to ${p.host}.`;
+    }
+    if (providerSelect) {
+      providerSelect.addEventListener("change", () => {
+        if (!state.model_locked) modelInput.value = providerSelect.value === state.provider ? state.model || "" : "";
+        showChoice();
+      });
+    }
+    showChoice();
+
     const keyMessage = h("div", {});
-    const saveButton = h("button", { class: "primary", text: "Save key" });
+    const saveButton = h("button", { class: "primary", text: providers.length ? "Save" : "Save key" });
     saveButton.addEventListener("click", async () => {
       saveButton.disabled = true;
       try {
-        await api.post("/api/setup/key", { key: keyInput.value });
+        const body = { key: keyInput.value };
+        if (providerSelect) {
+          body.provider = providerSelect.value;
+          body.model = modelInput.value.trim();
+        }
+        await api.post("/api/setup/key", body);
         keyInput.value = "";
         await load();
       } catch (err) {
@@ -79,12 +117,14 @@ export function mount(root) {
       pingButton.disabled = false;
     });
 
+    const who = state.provider_label ? `${state.provider_label} ` : "";
     const keyText = {
-      missing: "No API key yet. Scans cannot start without one.",
-      env_file: "An API key is saved in Sastrike's .env file.",
-      shell: "The API key comes from your shell environment (OPENAI_API_KEY). Change it there.",
+      missing: `No ${who}API key yet. Scans cannot start without one.`,
+      env_file: `${who ? who + "API key" : "An API key"} is saved in Sastrike's .env file.`,
+      shell: `The ${who}API key comes from your shell environment (${state.key_env || "OPENAI_API_KEY"}). Change it there.`,
     }[state.key];
     const hasKey = state.key !== "missing";
+    const modelsInUse = state.models_in_use || [];
 
     const engines = state.engines || [];
     const byName = new Map(engines.map((e) => [e.name, e]));
@@ -130,9 +170,19 @@ export function mount(root) {
         h(
           "div",
           { class: `card ${hasKey ? "" : "needs"}` },
-          h("h3", { text: "API key" }),
-          h("ul", { class: "checklist" }, line(hasKey, keyText, "The key is stored on this computer and is never shown again.")),
-          state.key === "shell" ? null : h("div", { class: "row-inline" }, keyInput, saveButton),
+          h("h3", { text: providers.length ? "AI model and key" : "API key" }),
+          h(
+            "ul",
+            { class: "checklist" },
+            line(hasKey, keyText, "The key is stored on this computer and is never shown again."),
+            state.model_problem ? line(false, state.model_problem, "") : modelsInUse.length ? line(true, modelsInUse.length === 1 ? `Model: ${modelsInUse[0]}` : `Models: ${modelsInUse.join(", ")}`, state.price_note || "") : null,
+          ),
+          providerSelect ? h("div", { class: "row-inline" }, providerSelect, modelInput, modelList) : null,
+          providerSelect ? choiceHint : null,
+          state.provider_locked ? h("p", { class: "muted", text: "The provider is set in your shell environment (SASTRIKE_PROVIDER). Change it there." }) : null,
+          state.model_locked ? h("p", { class: "muted", text: "The model is set in your shell environment (SASTRIKE_MODEL). Change it there." }) : null,
+          state.provider_note ? h("p", { class: "bad", text: state.provider_note }) : null,
+          !providerSelect && state.key === "shell" ? null : h("div", { class: "row-inline" }, keyInput, saveButton),
           keyMessage,
           hasKey ? h("div", { class: "row-inline" }, pingButton) : null,
           pingMessage,

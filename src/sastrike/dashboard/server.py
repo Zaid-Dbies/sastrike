@@ -279,6 +279,10 @@ def _checked_budget(value: float | None) -> float | None:
 
 class KeyBody(BaseModel):
     key: str = ""
+    # Which provider the key is for, and optionally one model for every AI step. Left out: the key is
+    # saved for the provider already in use and nothing else changes.
+    provider: str | None = None
+    model: str | None = None
 
 
 class NewScan(BaseModel):
@@ -726,18 +730,52 @@ def _add_control_routes(
     async def get_setup() -> dict:
         return await asyncio.to_thread(setup_checks.setup_state, cfg, env_file)
 
+    def _require_model_setup(action: str) -> None:
+        """409 unless the chosen provider has a key and a model to use."""
+        choice = setup_checks.model_choice(env_file)
+        if keystore.key_source(env_file, choice["key_env"]) == "missing":
+            raise HTTPException(status_code=409, detail=f"Add an API key in Setup before {action} a scan.")
+        if choice["model_problem"]:
+            raise HTTPException(status_code=409, detail=choice["model_problem"])
+
     @app.post("/api/setup/key", dependencies=token_and_origin)
     async def save_key(body: KeyBody) -> dict:
-        if keystore.key_source(env_file) == "shell":
-            raise HTTPException(
-                status_code=409,
-                detail="the key comes from your shell environment (OPENAI_API_KEY); change it there",
-            )
+        from sastrike.router.providers import get_provider
+
+        current = setup_checks.model_choice(env_file)
         try:
-            keystore.save_api_key(body.key, env_file)
-        except keystore.InvalidKeyError as exc:
+            if body.provider is None:
+                name, model, choosing = current["provider"], None, False
+            else:
+                name, model = keystore.checked_choice(body.provider, body.model, current["provider"])
+                choosing = True
+            key_env = get_provider(name).key_env
+            if choosing and current["provider_locked"] and name != current["provider"]:
+                raise HTTPException(
+                    status_code=409,
+                    detail="the provider is set in your shell environment (SASTRIKE_PROVIDER); change it there",
+                )
+            if choosing and current["model_locked"] and (model or "") != current["model"]:
+                raise HTTPException(
+                    status_code=409,
+                    detail="the model is set in your shell environment (SASTRIKE_MODEL); change it there",
+                )
+            source = keystore.key_source(env_file, key_env)
+            if body.key.strip():
+                if source == "shell":
+                    raise HTTPException(
+                        status_code=409,
+                        detail=f"the key comes from your shell environment ({key_env}); change it there",
+                    )
+                key = keystore.checked_key(body.key)
+            elif source == "missing" or not choosing:
+                raise keystore.InvalidKeyError("Paste the API key for this provider.")
+            else:
+                key = None  # a key for this provider is already saved: only the choice changes
+        except (keystore.InvalidKeyError, keystore.InvalidChoiceError) as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-        return {"key": keystore.key_source(env_file)}
+        keystore.save_setup(env_file, key=key, key_env=key_env, provider=name if choosing else None, model=model)
+        return {"key": keystore.key_source(env_file, key_env), "provider": name}
 
     @app.post("/api/setup/ping", dependencies=token_and_origin)
     async def ping() -> dict:
@@ -812,8 +850,7 @@ def _add_control_routes(
     @app.post("/api/runs/{run_id}/start", dependencies=token_and_origin)
     async def start(run_id: str, body: StartBody) -> dict:
         _require_run_id(run_id)
-        if keystore.key_source(env_file) == "missing":
-            raise HTTPException(status_code=409, detail="Add an API key in Setup before starting a scan.")
+        _require_model_setup("starting")
         try:
             await manager.start(run_id, budget_usd=body.budget_usd, proceed_over_estimate=body.proceed_over_estimate)
         except (ScanBusyError, ScanStateError) as exc:
@@ -832,8 +869,7 @@ def _add_control_routes(
     @app.post("/api/runs/{run_id}/resume", dependencies=token_and_origin)
     async def resume(run_id: str, body: ResumeBody | None = None) -> dict:
         _require_run_id(run_id)
-        if keystore.key_source(env_file) == "missing":
-            raise HTTPException(status_code=409, detail="Add an API key in Setup before resuming a scan.")
+        _require_model_setup("resuming")
         try:
             await manager.resume(run_id, budget_usd=body.budget_usd if body else None)
         except (ScanBusyError, ScanStateError) as exc:

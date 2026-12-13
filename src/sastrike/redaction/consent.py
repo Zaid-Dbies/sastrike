@@ -65,6 +65,10 @@ def has_consent(cfg: RedactionConfig, digest: str) -> bool:
 
 
 def _endpoint_host(provider: str, base_url: str | None) -> str:
+    from sastrike.router.providers import PROVIDERS, endpoint_host
+
+    if provider in PROVIDERS and (base_url or PROVIDERS[provider].kind != "responses"):
+        return endpoint_host(PROVIDERS[provider], base_url)
     if base_url:
         host = urlparse(base_url).hostname
         if host:
@@ -75,9 +79,10 @@ def _endpoint_host(provider: str, base_url: str | None) -> str:
     return "(default endpoint)"
 
 
-def render_banner(aset: AnalysisSet, provider: str, base_url: str | None, models: list[str]) -> str:
-    """Names exactly what leaves the machine, and what never does."""
-    host = _endpoint_host(provider, base_url)
+def render_banner(aset: AnalysisSet, provider: str, base_url: str | None, models: list[str], host: str | None = None) -> str:
+    """Names exactly what leaves the machine, and what never does. `host`, when given, is shown as
+    is (several providers in use); otherwise it is worked out from `provider` and `base_url`."""
+    host = host or _endpoint_host(provider, base_url)
     included = [e for e in aset.entries if e.included]
     top_dirs = sorted({e.path.split("/", 1)[0] if "/" in e.path else "(root)" for e in included})
     stack_names = sorted({sd.stack.value for sd in aset.stacks}) or ["(none detected)"]

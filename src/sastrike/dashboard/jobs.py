@@ -137,7 +137,10 @@ class ScanManager:
             raise ScanStateError("this run has not been estimated yet")
         aset = AnalysisSet.model_validate_json(aset_path.read_text(encoding="utf-8"))
         models = sorted({entry.model for entry in run.models_cfg.agents.values()})
-        return render_banner(aset, "openai", run.settings.openai_base_url, models)
+        from sastrike.router.providers import egress_targets
+
+        provider, host = egress_targets(run.models_cfg, run.settings)
+        return render_banner(aset, provider, None, models, host)
 
     # ------------------------------------------------------------------------------- start / stop
 

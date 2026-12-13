@@ -111,3 +111,22 @@ def test_default_env_file_is_the_repo_one_only() -> None:
 
     assert config_mod.ENV_FILES == (str(config_mod.REPO_ROOT / ".env"),)
     assert keystore.ENV_PATH == config_mod.REPO_ROOT / ".env"
+
+
+def test_save_does_not_turn_odd_characters_inside_a_value_into_new_lines(tmp_path: Path) -> None:
+    """Python's splitlines() also breaks on characters such as U+2028; a value holding one must stay
+    one line, or the text after it would become a setting of its own."""
+    env = tmp_path / ".env"
+    env.write_text("NOTE=x\u2028SASTRIKE_PROVIDER=custom\nOTHER=1\n", encoding="utf-8")
+    keystore.save_api_key(GOOD, env)
+    assert env.read_text(encoding="utf-8") == f"NOTE=x\u2028SASTRIKE_PROVIDER=custom\nOTHER=1\nOPENAI_API_KEY={GOOD}\n"
+
+
+def test_key_provider_and_model_are_saved_in_one_write(tmp_path: Path, monkeypatch) -> None:
+    env = tmp_path / ".env"
+    writes = []
+    real = keystore.os.replace
+    monkeypatch.setattr(keystore.os, "replace", lambda a, b: (writes.append(b), real(a, b))[1])
+    keystore.save_setup(env, key=GOOD, key_env="ANTHROPIC_API_KEY", provider="anthropic", model="claude-opus-5-5")
+    assert len(writes) == 1
+    assert env.read_text(encoding="utf-8") == f"ANTHROPIC_API_KEY={GOOD}\nSASTRIKE_PROVIDER=anthropic\nSASTRIKE_MODEL=claude-opus-5-5\n"

@@ -770,6 +770,12 @@ def dashboard(port: int | None = typer.Option(None, "--port", help="Override the
 # -------------------------------------------------------------------------------------------- models
 
 
+def _key_env(settings: Any) -> str:
+    from sastrike.router.providers import get_provider
+
+    return get_provider(settings.provider_name()).key_env
+
+
 @models_app.command("list")
 def models_list() -> None:
     """List configured agent models and whether the provider currently reports them as available."""
@@ -778,8 +784,8 @@ def models_list() -> None:
 
 async def _models_list() -> None:
     cfg, models_cfg, settings = load_config()
-    if not settings.openai_api_key:
-        console.print("[yellow]OPENAI_API_KEY is not set — set it in .env or the environment to query the provider.[/yellow]")
+    if not settings.has_model_key():
+        console.print(f"[yellow]{_key_env(settings)} is not set — set it in .env or the environment to query the provider.[/yellow]")
         raise typer.Exit(code=1)
 
     router, _telemetry = _throwaway_router(cfg, models_cfg, settings, label="models-list")
@@ -815,8 +821,8 @@ async def _models_ping(agent: str) -> None:
         greeting: str = Field(max_length=200)
 
     cfg, models_cfg, settings = load_config()
-    if not settings.openai_api_key:
-        console.print("[yellow]OPENAI_API_KEY is not set — set it to ping a live model.[/yellow]")
+    if not settings.has_model_key():
+        console.print(f"[yellow]{_key_env(settings)} is not set — set it to ping a live model.[/yellow]")
         raise typer.Exit(code=1)
     if agent not in models_cfg.agents:
         console.print(f"[red]error:[/red] no such agent {agent!r} in config/models.yaml")

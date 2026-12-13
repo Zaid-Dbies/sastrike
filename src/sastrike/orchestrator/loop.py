@@ -130,11 +130,11 @@ async def execute(
         # reaches here (it returns above); the other skip condition is no configured
         # OPENAI_API_KEY, in which case the noop agents still cycle for the dashboard and every
         # AI phase name is marked skipped in the event stream rather than silently vanishing.
-        if not bool(run.settings.openai_api_key):
-            log.info("loop.ai_phases_skipped", run_id=run.run_id, reason="no OPENAI_API_KEY configured")
+        if not run.settings.has_model_key():
+            log.info("loop.ai_phases_skipped", run_id=run.run_id, reason="no API key configured")
             for phase in ("ai-sast", "validation", "audit", "approval", "report"):
                 bus.emit(EventKind.PHASE_STARTED, phase=phase)
-                bus.emit(EventKind.PHASE_COMPLETED, phase=phase, skipped=True, reason="no OPENAI_API_KEY configured")
+                bus.emit(EventKind.PHASE_COMPLETED, phase=phase, skipped=True, reason="no API key configured")
             await _step_agents_noop(run)
         else:
             await _step_ai_sast(run, aset)
@@ -333,21 +333,23 @@ async def _step_consent(
     manifest.status = RunStatus.AWAITING_CONSENT
     run.save()
 
-    provider = "openai"
-    base_url = run.settings.openai_base_url
+    from sastrike.router.providers import egress_targets
+
+    provider, host = egress_targets(run.models_cfg, run.settings)
+    base_url = run.settings.base_url_for() if provider == run.settings.provider_name() else None
     models = sorted({entry.model for entry in run.models_cfg.agents.values()})
     digest = consent_digest(aset, provider)
 
     if dry_run:
         # Show what WOULD be asked, but don't record/require an actual decision — nothing is sent.
-        render_banner(aset, provider, base_url, models)
+        render_banner(aset, provider, base_url, models, host)
         bus.emit(EventKind.PHASE_COMPLETED, phase="consent", dry_run=True)
         run.save()
         return False
 
     consented = yes or has_consent(run.cfg.redaction, digest)
     if not consented:
-        banner = render_banner(aset, provider, base_url, models)
+        banner = render_banner(aset, provider, base_url, models, host)
         consented = interactive_consent(banner) if interactive_consent is not None else False
         if consented:
             record_consent(

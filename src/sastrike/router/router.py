@@ -33,6 +33,7 @@ from sastrike.router.base import (
 )
 from sastrike.router.openai_backend import ConfigError, OpenAIBackend
 from sastrike.router.pricing import price_for, usd_for
+from sastrike.router.providers import ANTHROPIC_BASE_URL, UnknownProviderError, get_provider
 from sastrike.router.tools import (
     ToolArgumentError,
     ToolHandler,
@@ -373,8 +374,8 @@ class ModelRouter:
 
         return await asyncio.gather(*(_run_one(call) for call in function_calls))
 
-    async def list_models(self, provider: str = "openai") -> list[str]:
-        backend = self._build_backend_for_provider(provider, extra={})
+    async def list_models(self, provider: str | None = None) -> list[str]:
+        backend = self._build_backend_for_provider(provider or self._settings.provider_name(), extra={})
         return await backend.list_models()
 
     # -- backend construction ---------------------------------------------------------------------
@@ -391,13 +392,6 @@ class ModelRouter:
     def _build_backend_for_provider(self, provider: str, *, extra: dict) -> ModelBackend:
         if self._backend_factory is not None:
             return self._backend_factory(provider, extra)
-        if provider == "openai":
-            return OpenAIBackend(
-                models_cfg=self._models_cfg,
-                api_key=self._settings.openai_api_key,
-                base_url=self._settings.openai_base_url,
-                name="openai",
-            )
         if provider == "local":
             base_url = extra.get("base_url") or self._settings.openai_base_url
             if not base_url:
@@ -411,9 +405,28 @@ class ModelRouter:
                 base_url=base_url,
                 name="local",
             )
-        if provider == "anthropic":
-            raise NotImplementedError("anthropic backend: not implemented yet")
-        raise ConfigError(f"unknown provider {provider!r}")
+        try:
+            info = get_provider(provider)
+        except UnknownProviderError as exc:
+            raise ConfigError(str(exc)) from exc
+        problem = self._models_cfg.model_problem()
+        if problem:
+            raise ConfigError(problem)
+        api_key = self._settings.api_key_for(info.name)
+        base_url = self._settings.base_url_for(info.name)
+        if info.kind == "responses":
+            return OpenAIBackend(models_cfg=self._models_cfg, api_key=api_key, base_url=base_url, name=info.name)
+        if info.kind == "anthropic":
+            from sastrike.router.anthropic_backend import AnthropicBackend
+
+            # The address is stated outright: left out, the library would take one from the
+            # ANTHROPIC_BASE_URL environment variable, and the consent screen would be wrong.
+            return AnthropicBackend(models_cfg=self._models_cfg, api_key=api_key, base_url=ANTHROPIC_BASE_URL)
+        from sastrike.router.chat_backend import ChatBackend
+
+        return ChatBackend(
+            models_cfg=self._models_cfg, api_key=api_key, base_url=base_url, name=info.name, key_env=info.key_env
+        )
 
     def _governor_run_id(self) -> str:
         return getattr(self._governor, "run_id", "") or ""

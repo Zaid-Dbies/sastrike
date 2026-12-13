@@ -76,9 +76,9 @@ def test_config_for_missing_agent_raises_config_error(tmp_path):
         router.config_for("does-not-exist")
 
 
-def test_anthropic_backend_raises_not_implemented(tmp_path):
+def test_anthropic_backend_needs_the_claude_key_not_the_openai_one(tmp_path):
     router = ModelRouter(_models_cfg(), _settings(), _telemetry(tmp_path), _governor(tmp_path))
-    with pytest.raises(NotImplementedError, match="not implemented yet"):
+    with pytest.raises(ConfigError, match="ANTHROPIC_API_KEY"):
         router._backend_for(router.config_for("anthro"))
 
 

@@ -6,6 +6,7 @@ Read-only. The UI shows the command that fixes a missing piece; it never install
 from __future__ import annotations
 
 import importlib
+import os
 import re
 import shutil
 import subprocess
@@ -90,21 +91,65 @@ def docker_state() -> dict:
     return {"ok": True, "detail": "running"}
 
 
+def model_choice(env_path: Path) -> dict:
+    """Which provider and models are in use, and what the user can pick. Never contains a key."""
+    from sastrike.config import Settings, load_models_config
+    from sastrike.router.providers import PROVIDERS, TIERS, get_provider
+
+    settings = Settings(_env_file=str(env_path))
+    info = get_provider(settings.provider_name())
+    raw = load_models_config(settings.sastrike_config_dir)
+    models = raw.for_provider(info.name, settings.sastrike_model)
+    options = [
+        {
+            "name": p.name,
+            "label": p.label,
+            "needs_model": p.needs_model,
+            "key": keystore.key_source(env_path, p.key_env),
+            "key_env": p.key_env,
+            "host": p.host,
+            # the models used when the model box is left empty, strongest first
+            "models": list(dict.fromkeys(
+                (raw.providers.get(p.name) or {}).values() if p.name != "openai"
+                else [e.model for e in sorted(raw.agents.values(), key=lambda e: TIERS.index(e.tier) if e.tier in TIERS else len(TIERS))]
+            )),
+        }
+        for p in PROVIDERS.values()
+        if p.in_ui or p.name == info.name
+    ]
+    return {
+        "provider": info.name,
+        "provider_label": info.label,
+        "key_env": info.key_env,
+        "model": (settings.sastrike_model or "").strip(),
+        "models_in_use": sorted({e.model for e in models.agents.values()}),
+        "model_problem": models.model_problem() or "",
+        "price_note": models.price_note,
+        # set in the shell (or the container's environment): the web UI cannot change it
+        "provider_locked": bool(os.environ.get(keystore.PROVIDER_NAME, "").strip()),
+        "model_locked": bool(os.environ.get(keystore.MODEL_NAME, "").strip()),
+        "provider_note": settings.provider_note(),
+        "providers": options,
+    }
+
+
 def setup_state(cfg: Any, env_path: Path | None = None) -> dict:
     """Never contains the key itself, only where it comes from."""
     env_path = env_path or keystore.default_env_path()
-    key = keystore.key_source(env_path)
+    choice = model_choice(env_path)
+    key = keystore.key_source(env_path, choice["key_env"])
     engines = engine_states(cfg)
     # Can a PHP project be analysed properly right now? Everything PHP hangs off the PHP code reader.
     parser = next((e for e in engines if e["name"] == "php_parser"), None)
     php = {"ok": True, "detail": "", "fix": ""} if parser is None or parser["ok"] else {"ok": False, "detail": parser["detail"], "fix": parser["fix"]}
     return {
         "key": key,
+        **choice,
         "engines": engines,
         "php": php,
         "docker": docker_state(),
-        # Missing engines lower coverage but do not block a scan; a missing key does.
-        "ready": key != "missing",
+        # Missing engines lower coverage but do not block a scan; a missing key or model does.
+        "ready": key != "missing" and not choice["model_problem"],
     }
 
 
@@ -122,8 +167,10 @@ async def ping_model() -> dict:
         greeting: str = Field(max_length=200)
 
     cfg, models_cfg, settings = load_config()
-    if not settings.openai_api_key:
+    if not settings.has_model_key():
         return {"ok": False, "detail": "No API key is set."}
+    if models_cfg.model_problem():
+        return {"ok": False, "detail": models_cfg.model_problem()}
     router, _telemetry = _throwaway_router(cfg, models_cfg, settings, label="ping")
     try:
         await router.complete(

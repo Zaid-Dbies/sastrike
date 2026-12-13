@@ -268,8 +268,11 @@ def _make_router(cfg: Any, models_cfg: Any, settings: Any, telemetry: Telemetry,
     entry = models_cfg.agents.get(RESEARCH_AGENT)
     if entry is None:
         raise ResearchError("no 'researcher' model configured in config/models.yaml")
-    if entry.provider == "openai" and not settings.openai_api_key:
-        raise ResearchError("OPENAI_API_KEY is not set -- set it in .env or the environment to run research.")
+    from sastrike.router.providers import PROVIDERS
+
+    info = PROVIDERS.get(entry.provider)
+    if info is not None and not settings.api_key_for(info.name):
+        raise ResearchError(f"{info.key_env} is not set -- set it in .env or the environment to run research.")
     return ModelRouter(models_cfg, settings, telemetry, governor)
 
 

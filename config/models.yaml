@@ -1,45 +1,53 @@
-# Per-agent model routing + price table. Change models/providers HERE, not in code.
-# Providers: "openai" (also any OpenAI-compatible endpoint via OPENAI_BASE_URL), "anthropic" (stub),
-#            "local" (OpenAI-compatible local server, e.g. Ollama/vLLM — same adapter, different base_url).
+# Per-agent model routing + price table. Change models HERE, not in code.
+# The models written under `agents:` are the OpenAI ones. When another provider is chosen (in Setup, or
+# SASTRIKE_PROVIDER in .env), each agent gets that provider's model for its `tier` from `providers:`
+# below. SASTRIKE_MODEL (or the model box in Setup) uses one model for every agent instead.
 # temperature is sent only if the model accepts it; reasoning_effort only for reasoning-class models.
 # NOTE: verify model ids against your key with `sastrike models list` — ids drift; this file is the only place to change them.
 
 agents:
   sast:                  # strongest reasoning model. gpt-5.5 = 4x the price of gpt-5; swap here if cost matters more.
     provider: openai
+    tier: strong
     model: gpt-5.5
     temperature: 0
     reasoning_effort: high
     max_output_tokens: 16000
   auditor:
     provider: openai
+    tier: strong
     model: gpt-5.5
     temperature: 0
     reasoning_effort: high
     max_output_tokens: 16000
   report:
     provider: openai
+    tier: small
     model: gpt-5.4-mini
     temperature: 0.2
     max_output_tokens: 8000
   researcher:
     provider: openai
+    tier: small
     model: gpt-5.4-mini
     temperature: 0
     max_output_tokens: 8000
   pt:
     provider: openai
+    tier: mid
     model: gpt-5.4
     temperature: 0
     reasoning_effort: medium
     max_output_tokens: 8000
   orchestrator:          # cheap: planning/partitioning glue only
     provider: openai
+    tier: tiny
     model: gpt-5.4-nano
     temperature: 0
     max_output_tokens: 4000
   live-verify:           # `sastrike live verify`: plan + judge one finding at a time; cheap model is fine
     provider: openai
+    tier: small
     model: gpt-5.4-mini
     temperature: 0
     max_output_tokens: 4000
@@ -57,6 +65,26 @@ prices:
   gpt-5-mini:   {input: 0.25,  cached_input: 0.025, output: 2.00}
   gpt-5-nano:   {input: 0.05,  cached_input: 0.005, output: 0.40}
   gpt-5:        {input: 1.25,  cached_input: 0.125, output: 10.00}
+
+  # Claude (platform.claude.com pricing, 2026-11-03). cached_input = cache read; cache_write = 5-minute cache write (1.25x input).
+  claude-opus-5-5:   {input: 4.00, cached_input: 0.20, output: 20.00, cache_write: 5.00}
+  claude-sonnet-5-5: {input: 2.00, cached_input: 0.10, output: 10.00, cache_write: 2.50}
+  claude-haiku-5-5:  {input: 0.10, cached_input: 0.01, output: 0.50,  cache_write: 0.125}
+  # Gemini (aistudio.google.com/docs/pricing, read 2026-12-13; standard paid tier, output includes thinking).
+  gemini-4-carbon:       {input: 4.00, cached_input: 0.20,  output: 20.00}
+  gemini-4-neon:         {input: 3.00, cached_input: 0.15,  output: 15.00}
+  gemini-4-hydrogen:     {input: 1.50, cached_input: 0.075, output: 7.50}
+  gemini-3.5-flash-lite: {input: 0.30, cached_input: 0.03,  output: 2.50}
+
+# Counted for a model with no entry above (one you named yourself). Deliberately on the high side, so a
+# budget stops early rather than late. Add the model to `prices` to get real numbers.
+fallback_price: {input: 5.00, cached_input: 5.00, output: 30.00}
+
+# The models used for each tier when a provider other than OpenAI is chosen. Providers not listed here
+# (OpenRouter, Groq, DeepSeek, Mistral, xAI, custom) have no built-in list: name the model in Setup.
+providers:
+  anthropic: {strong: claude-opus-5-5, mid: claude-opus-5-5, small: claude-sonnet-5-5, tiny: claude-haiku-5-5}
+  gemini:    {strong: gemini-4-carbon, mid: gemini-4-neon, small: gemini-4-hydrogen, tiny: gemini-3.5-flash-lite}
 
 # Which models reject `temperature` / accept `reasoning`. Prefix match.
 reasoning_model_prefixes: ["gpt-5", "o1", "o3", "o4"]

@@ -36,10 +36,13 @@ def usd_for(usage: Usage, price: PriceEntry) -> float:
     billed once at `price.output`.
     """
     cached = min(usage.cached_input_tokens, usage.input_tokens)
-    non_cached_input = usage.input_tokens - cached
+    # Only providers with a cache-write price charge for it; elsewhere the count is informational.
+    written = min(usage.cache_write_tokens, usage.input_tokens - cached) if price.cache_write is not None else 0
+    non_cached_input = usage.input_tokens - cached - written
     usd = (
         non_cached_input * price.input
         + cached * price.cached_input
+        + written * (price.cache_write or 0.0)
         + usage.output_tokens * price.output
     ) / 1_000_000
     return usd

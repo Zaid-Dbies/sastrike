@@ -179,6 +179,8 @@ class PriceEntry(BaseModel):
     input: float
     cached_input: float
     output: float
+    # Providers that charge extra to put text in the cache (Claude). None: billed as ordinary input.
+    cache_write: float | None = None
 
 
 class EstimatorPass(BaseModel):
@@ -194,6 +196,9 @@ class EstimatorConfig(BaseModel):
 class AgentModelEntry(BaseModel):
     provider: str
     model: str
+    # How strong a model this agent needs (strong | mid | small | tiny). Used to pick the model when
+    # a provider other than the one written above is chosen (see `providers:` in models.yaml).
+    tier: str | None = None
     temperature: float | None = None
     reasoning_effort: str | None = None
     max_output_tokens: int = 8000
@@ -213,9 +218,63 @@ class AgentModelEntry(BaseModel):
 class ModelsConfig(BaseModel):
     agents: dict[str, AgentModelEntry]
     prices: dict[str, PriceEntry]
+    # provider name -> {tier: model}: the models used when that provider is chosen.
+    providers: dict[str, dict[str, str]] = Field(default_factory=dict)
+    # Counted for a model that has no entry in `prices` (a model the user named themselves).
+    fallback_price: PriceEntry | None = None
+    # Set by `for_provider` when a fallback price is in use; shown to the user next to estimates.
+    price_note: str = ""
     reasoning_model_prefixes: list[str] = Field(default_factory=list)
     temperature_unsupported_prefixes: list[str] = Field(default_factory=list)
     estimator: EstimatorConfig
+
+    def for_provider(self, provider: str | None, model: str | None) -> ModelsConfig:
+        """This config with every agent pointed at `provider`. `model`, when given, is used for every
+        agent; otherwise each agent gets the provider's model for its tier. A provider with no model
+        list and no `model` gets a placeholder (see `model_problem`), so a half-finished setup can
+        still be opened and fixed. Models with no price get `fallback_price`, and `price_note` says so."""
+        from sastrike.router.providers import DEFAULT_PROVIDER, MODEL_NOT_SET, get_provider
+
+        name = get_provider(provider).name
+        model = (model or "").strip() or None
+        if name == DEFAULT_PROVIDER and model is None:
+            return self
+        tiers = self.providers.get(name, {})
+        agents: dict[str, AgentModelEntry] = {}
+        for agent, entry in self.agents.items():
+            if model is not None:
+                chosen = model
+            elif name == DEFAULT_PROVIDER:
+                chosen = entry.model
+            else:
+                chosen = tiers.get(entry.tier or "", "") or MODEL_NOT_SET
+            agents[agent] = entry.model_copy(update={"provider": name, "model": chosen})
+
+        prices = dict(self.prices)
+        unpriced: list[str] = []
+        for chosen in sorted({e.model for e in agents.values()} - {MODEL_NOT_SET}):
+            known = chosen in prices or any(chosen.startswith(key) for key in prices)
+            if not known and self.fallback_price is not None:
+                prices[chosen] = self.fallback_price
+                unpriced.append(chosen)
+        note = ""
+        if unpriced and self.fallback_price is not None:
+            fp = self.fallback_price
+            note = (
+                f"Sastrike has no price list for {', '.join(unpriced)}, so cost estimates and the budget "
+                f"are rough: they count ${fp.input:g} per million tokens in and ${fp.output:g} out."
+            )
+        return self.model_copy(update={"agents": agents, "prices": prices, "price_note": note})
+
+    def model_problem(self) -> str | None:
+        """Why no model call can be made with this config, as a sentence; None when it is usable."""
+        from sastrike.router.providers import MODEL_NOT_SET, PROVIDERS
+
+        waiting = sorted({e.provider for e in self.agents.values() if e.model == MODEL_NOT_SET})
+        if not waiting:
+            return None
+        label = PROVIDERS[waiting[0]].label if waiting[0] in PROVIDERS else waiting[0]
+        return f"{label} needs a model name. Add one in Setup (or set SASTRIKE_MODEL)."
 
     def is_reasoning(self, model: str) -> bool:
         return any(model.startswith(p) for p in self.reasoning_model_prefixes)
@@ -248,10 +307,59 @@ class Settings(BaseSettings):
 
     openai_api_key: str | None = None
     openai_base_url: str | None = None
+    # Which provider the AI steps use (router/providers.py), and optionally one model for every step.
+    sastrike_provider: str | None = None
+    sastrike_model: str | None = None
+    anthropic_api_key: str | None = None
+    gemini_api_key: str | None = None
+    openrouter_api_key: str | None = None
+    groq_api_key: str | None = None
+    deepseek_api_key: str | None = None
+    mistral_api_key: str | None = None
+    xai_api_key: str | None = None
     sastrike_budget_usd: float | None = None
     sastrike_dashboard_port: int | None = None
     sastrike_config_dir: str | None = None
     sastrike_live_dir: str | None = None
+
+    def provider_name(self) -> str:
+        """The chosen provider. A name Sastrike does not know counts as the default, so a typo in
+        `.env` cannot stop the app from starting; Setup shows which provider is in use."""
+        from sastrike.router.providers import DEFAULT_PROVIDER, canonical_name
+
+        return canonical_name(self.sastrike_provider) or DEFAULT_PROVIDER
+
+    def provider_note(self) -> str:
+        """A sentence for Setup when SASTRIKE_PROVIDER holds a name Sastrike does not know, else ""."""
+        from sastrike.router.providers import DEFAULT_PROVIDER, PROVIDERS, canonical_name
+
+        raw = (self.sastrike_provider or "").strip()
+        if not raw or canonical_name(raw):
+            return ""
+        return (
+            f"SASTRIKE_PROVIDER is set to {raw[:40]!r}, which Sastrike does not know, so "
+            f"{PROVIDERS[DEFAULT_PROVIDER].label} is used. Known names: {', '.join(PROVIDERS)}."
+        )
+
+    def api_key_for(self, provider: str | None = None) -> str | None:
+        from sastrike.router.providers import get_provider
+
+        key_env = get_provider(provider or self.provider_name()).key_env
+        value = getattr(self, key_env.lower(), None)
+        return value.strip() or None if isinstance(value, str) else None
+
+    def base_url_for(self, provider: str | None = None) -> str | None:
+        """The address requests go to, or None for the provider library's own default. Only OpenAI
+        and "custom" read OPENAI_BASE_URL; a named provider always uses its own address."""
+        from sastrike.router.providers import get_provider
+
+        info = get_provider(provider or self.provider_name())
+        if info.base_url:
+            return info.base_url
+        return self.openai_base_url if info.key_env == "OPENAI_API_KEY" else None
+
+    def has_model_key(self) -> bool:
+        return bool(self.api_key_for())
 
 
 def load_settings() -> Settings:
@@ -276,11 +384,17 @@ def load_targets_config(config_dir: Path | None = None) -> TargetsConfig:
     return TargetsConfig.model_validate(_read_yaml(path))
 
 
+def load_models_config(config_dir: Path | None = None) -> ModelsConfig:
+    """models.yaml exactly as written, before any provider choice is applied to it."""
+    cdir = Path(config_dir or os.environ.get("SASTRIKE_CONFIG_DIR") or DEFAULT_CONFIG_DIR)
+    return ModelsConfig.model_validate(_read_yaml(cdir / "models.yaml"))
+
+
 def load_config(config_dir: Path | None = None) -> tuple[SastrikeConfig, ModelsConfig, Settings]:
     settings = load_settings()
     cdir = Path(config_dir or settings.sastrike_config_dir or os.environ.get("SASTRIKE_CONFIG_DIR") or DEFAULT_CONFIG_DIR)
     cfg = SastrikeConfig.model_validate(_read_yaml(cdir / "sastrike.yaml"))
-    models = ModelsConfig.model_validate(_read_yaml(cdir / "models.yaml"))
+    models = load_models_config(cdir).for_provider(settings.provider_name(), settings.sastrike_model)
     if settings.sastrike_dashboard_port:
         cfg.dashboard.port = settings.sastrike_dashboard_port
     if settings.sastrike_budget_usd:

@@ -45,8 +45,8 @@ cd sastrike
 docker compose up
 ```
 
-Open the link it prints. The first visit asks you to create an account, then to paste your API key.
-After that:
+Open the link it prints. The first visit asks you to create an account, then to choose your AI
+provider and paste its API key. After that:
 
 1. **New scan.** Upload a `.zip` of the project.
 2. **Estimate.** Read what would be scanned, what it would cost and what would be sent.
@@ -54,8 +54,9 @@ After that:
 4. **Review.** Approve or reject each finding.
 5. **Results.** Read the findings and download the report.
 
-You need Docker, and an OpenAI API key or any OpenAI-compatible endpoint. To run Sastrike without
-Docker, see [From source](#from-source).
+You need Docker and an API key from one AI provider: OpenAI, Claude (Anthropic), Gemini (Google),
+OpenRouter, Groq, DeepSeek, Mistral or xAI. See [AI providers](#ai-providers). To run Sastrike
+without Docker, see [From source](#from-source).
 
 ---
 
@@ -247,6 +248,40 @@ Only the `.env` file in the Sastrike folder is read. A `.env` in the project you
 
 Model names and prices change. Check them against your account with `sastrike models list` before
 you trust an estimate.
+
+### AI providers
+
+Choose the provider on the Setup page, next to the key. The same choice can be made in `.env`.
+
+| Provider | `SASTRIKE_PROVIDER` | Key | Models when none is named |
+| --- | --- | --- | --- |
+| OpenAI | `openai` (default) | `OPENAI_API_KEY` | the ones under `agents:` in `config/models.yaml` |
+| Claude (Anthropic) | `anthropic` | `ANTHROPIC_API_KEY` | `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5` |
+| Gemini (Google) | `gemini` | `GEMINI_API_KEY` | `gemini-4-carbon`, `gemini-4-neon`, `gemini-4-hydrogen`, `gemini-3.5-flash-lite` |
+| OpenRouter | `openrouter` | `OPENROUTER_API_KEY` | none: name the model |
+| Groq | `groq` | `GROQ_API_KEY` | none: name the model |
+| DeepSeek | `deepseek` | `DEEPSEEK_API_KEY` | none: name the model |
+| Mistral | `mistral` | `MISTRAL_API_KEY` | none: name the model |
+| xAI (Grok) | `xai` | `XAI_API_KEY` | none: name the model |
+| Any other OpenAI-compatible service, or a local model | `custom` | `OPENAI_API_KEY` | none: name the model |
+
+**Choosing the model.** Leave the model box empty and each step uses the provider's model for its
+size: the strongest for finding and checking bugs, smaller ones for the report and the planning.
+Type a model name, such as `claude-opus-5-5`, and every step uses that model. In `.env` this is
+`SASTRIKE_MODEL`.
+
+**Prices.** Estimates and the budget use the price table in `config/models.yaml`. It has prices for
+the OpenAI, Claude and Gemini models listed above. For any other model Sastrike counts a high
+fallback price and says on the Setup page that the estimate is rough. Add the model to the table to
+get real numbers.
+
+**`custom`** is set in `.env` only, with `OPENAI_BASE_URL` pointing at the service (for Ollama,
+`http://localhost:11434/v1`). The web UI does not offer it, because an address typed into a web form
+could send your code anywhere. The model must support tool calling.
+
+**What is tested.** OpenAI has been used for real scans. The Claude, Gemini and other connectors are
+covered by automated tests that fake the provider's replies. No scan has been run against those
+services yet, so treat them as new and check the key on the Setup page first.
 
 ### Where things are stored
 

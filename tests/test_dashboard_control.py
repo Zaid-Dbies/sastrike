@@ -132,11 +132,116 @@ def test_setup_reports_state_and_never_returns_the_key(env, monkeypatch) -> None
     before = c.get("/api/setup").json()
     assert before["key"] == "missing" and before["ready"] is False
     assert before["engines"][0]["name"] == "bandit" and before["docker"] == {"ok": False, "detail": "not running"}
-    assert c.post("/api/setup/key", json={"key": GOOD_KEY}).json() == {"key": "env_file"}
+    assert before["provider"] == "openai" and [p["name"] for p in before["providers"]][:3] == ["openai", "anthropic", "gemini"]
+    assert c.post("/api/setup/key", json={"key": GOOD_KEY}).json() == {"key": "env_file", "provider": "openai"}
     after = c.get("/api/setup")
     assert after.json()["key"] == "env_file" and after.json()["ready"] is True
     assert GOOD_KEY not in after.text
     assert (tmp_path / ".env").read_text(encoding="utf-8") == f"OPENAI_API_KEY={GOOD_KEY}\n"
+
+
+def test_choosing_claude_saves_its_key_and_model_under_their_own_names(env) -> None:
+    app, _, tmp_path = env
+    c = _client(app)
+    resp = c.post("/api/setup/key", json={"key": GOOD_KEY, "provider": "anthropic", "model": "claude-opus-5-5"})
+    assert resp.json() == {"key": "env_file", "provider": "anthropic"}
+    assert (tmp_path / ".env").read_text(encoding="utf-8") == (
+        f"ANTHROPIC_API_KEY={GOOD_KEY}\nSASTRIKE_PROVIDER=anthropic\nSASTRIKE_MODEL=claude-opus-5-5\n"
+    )
+    state = c.get("/api/setup")
+    body = state.json()
+    assert body["provider"] == "anthropic" and body["key"] == "env_file" and body["ready"] is True
+    assert body["model"] == "claude-opus-5-5" and body["models_in_use"] == ["claude-opus-5-5"]
+    assert GOOD_KEY not in state.text
+    # the model box emptied: back to the recommended models, and the saved key is reused
+    assert c.post("/api/setup/key", json={"key": "", "provider": "anthropic", "model": ""}).status_code == 200
+    assert "SASTRIKE_MODEL" not in (tmp_path / ".env").read_text(encoding="utf-8")
+    assert c.get("/api/setup").json()["models_in_use"] == ["claude-haiku-5-5", "claude-opus-5-5", "claude-sonnet-5-5"]
+
+
+def test_switching_provider_needs_that_providers_key(env) -> None:
+    app, _, _ = env
+    c = _client(app)
+    c.post("/api/setup/key", json={"key": GOOD_KEY})
+    resp = c.post("/api/setup/key", json={"key": "", "provider": "gemini"})
+    assert resp.status_code == 422 and "key" in resp.json()["detail"]
+    assert c.get("/api/setup").json()["provider"] == "openai"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"provider": "nope"},
+        {"provider": "custom"},  # its address would come from a web form: .env only
+        {"provider": "groq"},  # no built-in model list: a model name is required
+        {"provider": "anthropic", "model": "x\nOPENAI_BASE_URL=http://evil.example"},
+        {"provider": "anthropic", "model": "has space"},
+    ],
+)
+def test_bad_provider_or_model_is_refused_and_nothing_is_written(env, body) -> None:
+    app, _, tmp_path = env
+    resp = _client(app).post("/api/setup/key", json={"key": GOOD_KEY, **body})
+    assert resp.status_code == 422
+    assert not (tmp_path / ".env").exists()
+
+
+def test_a_model_with_no_price_is_flagged_in_setup(env) -> None:
+    app, _, _ = env
+    c = _client(app)
+    c.post("/api/setup/key", json={"key": GOOD_KEY, "provider": "groq", "model": "some/model-70b"})
+    body = c.get("/api/setup").json()
+    assert body["ready"] is True and "some/model-70b" in body["price_note"]
+
+
+def test_provider_set_in_the_shell_cannot_be_changed_from_the_web(env, monkeypatch) -> None:
+    app, _, tmp_path = env
+    monkeypatch.setenv("SASTRIKE_PROVIDER", "anthropic")
+    resp = _client(app).post("/api/setup/key", json={"key": GOOD_KEY, "provider": "gemini"})
+    assert resp.status_code == 409 and "SASTRIKE_PROVIDER" in resp.json()["detail"]
+    assert not (tmp_path / ".env").exists()
+
+
+def test_a_refused_request_leaves_an_existing_file_exactly_as_it_was(env) -> None:
+    app, _, tmp_path = env
+    (tmp_path / ".env").write_text("OPENAI_API_KEY=keep-this-one-please-0000\nOTHER=1\n", encoding="utf-8")
+    resp = _client(app).post("/api/setup/key", json={"key": GOOD_KEY, "provider": "anthropic", "model": "bad model"})
+    assert resp.status_code == 422
+    assert (tmp_path / ".env").read_text(encoding="utf-8") == "OPENAI_API_KEY=keep-this-one-please-0000\nOTHER=1\n"
+
+
+def test_someone_on_the_custom_provider_can_still_save_a_key_and_model(env) -> None:
+    app, _, tmp_path = env
+    (tmp_path / ".env").write_text("SASTRIKE_PROVIDER=custom\nSASTRIKE_MODEL=m1\nOPENAI_BASE_URL=http://localhost:11434/v1\n", encoding="utf-8")
+    c = _client(app)
+    assert c.get("/api/setup").json()["provider"] == "custom"
+    resp = c.post("/api/setup/key", json={"key": GOOD_KEY, "provider": "custom", "model": "m2"})
+    assert resp.status_code == 200
+    text = (tmp_path / ".env").read_text(encoding="utf-8")
+    assert "SASTRIKE_MODEL=m2" in text and "OPENAI_BASE_URL=http://localhost:11434/v1" in text
+
+
+def test_model_set_in_the_shell_cannot_be_changed_from_the_web(env, monkeypatch) -> None:
+    app, _, tmp_path = env
+    monkeypatch.setenv("SASTRIKE_MODEL", "gpt-5.5")
+    c = _client(app)
+    assert c.get("/api/setup").json()["model_locked"] is True
+    resp = c.post("/api/setup/key", json={"key": GOOD_KEY, "provider": "anthropic", "model": "claude-opus-5-5"})
+    assert resp.status_code == 409 and "SASTRIKE_MODEL" in resp.json()["detail"]
+    assert not (tmp_path / ".env").exists()
+
+
+def test_an_unknown_provider_name_in_env_is_pointed_out_in_setup(env) -> None:
+    app, _, tmp_path = env
+    (tmp_path / ".env").write_text("SASTRIKE_PROVIDER=nonsense\n", encoding="utf-8")
+    body = _client(app).get("/api/setup").json()
+    assert body["provider"] == "openai" and "nonsense" in body["provider_note"]
+
+
+def test_a_scan_cannot_start_while_the_provider_still_needs_a_model(env) -> None:
+    app, _, tmp_path = env
+    (tmp_path / ".env").write_text(f"SASTRIKE_PROVIDER=groq\nGROQ_API_KEY={GOOD_KEY}\n", encoding="utf-8")
+    resp = _client(app).post("/api/runs/20260101-000000-abcdef/start", json={})
+    assert resp.status_code == 409 and "model name" in resp.json()["detail"]
 
 
 def test_save_key_rejects_newline_injection_with_422(env) -> None:

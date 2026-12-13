@@ -23,6 +23,7 @@ dependencies = [
   "jsonschema>=4.23",  # router tool-call argument validation (router/tools.py)
   "keyring>=25",
   "python-multipart>=0.0.9",
+  "anthropic>=1.0",
 ]
 
 [project.scripts]
