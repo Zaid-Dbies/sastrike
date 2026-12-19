@@ -277,12 +277,25 @@ def _checked_budget(value: float | None) -> float | None:
     return float(value)
 
 
+class PriceBody(BaseModel):
+    """The user's own price for a model, in USD per million tokens. Every box empty: no price."""
+
+    input: float | None = None
+    output: float | None = None
+    cached_input: float | None = None
+
+
 class KeyBody(BaseModel):
     key: str = ""
     # Which provider the key is for, and optionally one model for every AI step. Left out: the key is
     # saved for the provider already in use and nothing else changes.
     provider: str | None = None
     model: str | None = None
+    # Saved together with the provider: a model for the Auditor alone, and the user's own prices for
+    # the model and for the Auditor's model. Left out (or empty) with a provider: removed.
+    auditor_model: str | None = None
+    price: PriceBody | None = None
+    auditor_price: PriceBody | None = None
 
 
 class NewScan(BaseModel):
@@ -341,6 +354,7 @@ def create_app(
     targets_dir: Path | None = None,
     home: Path | None = None,
     setup_code: str | None = None,
+    shared_folder: uploads.SharedFolder | None = None,
 ) -> FastAPI:
     """`control=True` (used by `sastrike ui`) adds the routes that start things: setup, upload, scan,
     stop, resume. `control=False` is the watch-and-approve dashboard `sastrike scan` embeds."""
@@ -380,6 +394,8 @@ def create_app(
     env_file = env_path or keystore.default_env_path()
     targets_root = targets_dir or config_mod.targets_path()
     home_dir = home or Path.home()
+    # In Docker: the one folder of projects the container is given (see docker-compose.yml).
+    shared = shared_folder or uploads.shared_from_env(home_dir)
     app.state.sessions = accounts.Sessions()
     app.state.throttle = accounts.LoginThrottle()
     # Account routes: token (+ origin) but no session, since they are how a session starts.
@@ -554,6 +570,7 @@ def create_app(
             env_file=env_file,
             targets_root=targets_root,
             home_dir=home_dir,
+            shared=shared,
             registry=registry,
         )
 
@@ -710,6 +727,7 @@ def _add_control_routes(
     env_file: Path,
     targets_root: Path,
     home_dir: Path,
+    shared: uploads.SharedFolder | None,
     registry: RunRegistry,
 ) -> None:
     """The routes that start things. Only `sastrike ui` gets these."""
@@ -743,12 +761,21 @@ def _add_control_routes(
         from sastrike.router.providers import get_provider
 
         current = setup_checks.model_choice(env_file)
+        auditor_model: str | None = None
+        price: tuple[str, str, str | None] | None = None
+        auditor_price: tuple[str, str, str | None] | None = None
         try:
             if body.provider is None:
                 name, model, choosing = current["provider"], None, False
             else:
                 name, model = keystore.checked_choice(body.provider, body.model, current["provider"])
                 choosing = True
+                auditor_model = keystore.checked_model(body.auditor_model)
+                mine, auditors = body.price or PriceBody(), body.auditor_price or PriceBody()
+                price = keystore.checked_price(mine.input, mine.output, mine.cached_input, model=model, whose="the model")
+                auditor_price = keystore.checked_price(
+                    auditors.input, auditors.output, auditors.cached_input, model=auditor_model, whose="the Auditor model"
+                )
             key_env = get_provider(name).key_env
             if choosing and current["provider_locked"] and name != current["provider"]:
                 raise HTTPException(
@@ -759,6 +786,11 @@ def _add_control_routes(
                 raise HTTPException(
                     status_code=409,
                     detail="the model is set in your shell environment (SASTRIKE_MODEL); change it there",
+                )
+            if choosing and current["auditor_model_locked"] and (auditor_model or "") != current["auditor_model"]:
+                raise HTTPException(
+                    status_code=409,
+                    detail="the Auditor model is set in your shell environment (SASTRIKE_AUDITOR_MODEL); change it there",
                 )
             source = keystore.key_source(env_file, key_env)
             if body.key.strip():
@@ -774,7 +806,16 @@ def _add_control_routes(
                 key = None  # a key for this provider is already saved: only the choice changes
         except (keystore.InvalidKeyError, keystore.InvalidChoiceError) as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-        keystore.save_setup(env_file, key=key, key_env=key_env, provider=name if choosing else None, model=model)
+        keystore.save_setup(
+            env_file,
+            key=key,
+            key_env=key_env,
+            provider=name if choosing else None,
+            model=model,
+            auditor_model=auditor_model,
+            price=price,
+            auditor_price=auditor_price,
+        )
         return {"key": keystore.key_source(env_file, key_env), "provider": name}
 
     @app.post("/api/setup/ping", dependencies=token_and_origin)
@@ -821,9 +862,32 @@ def _add_control_routes(
             candidate = None
         if candidate is not None and candidate.is_dir() and candidate.parent == targets_root.resolve():
             return candidate
-        return uploads.validate_folder(
-            raw, home=home_dir, forbidden=[cfg.runs_path(), cfg.kb_path(), targets_root, REPO_ROOT / "src"]
-        )
+        # In Docker the path may be typed as the user knows it on their own computer.
+        inside = shared.to_inside(raw) if shared is not None else None
+        try:
+            return uploads.validate_folder(
+                raw if inside is None else str(inside),
+                home=home_dir,
+                forbidden=[cfg.runs_path(), cfg.kb_path(), targets_root, REPO_ROOT / "src"],
+            )
+        except (uploads.FolderNotFoundError, uploads.FolderOutsideHomeError) as exc:
+            if shared is None:
+                raise
+            raise uploads.UploadError(shared.not_shared_message()) from exc
+
+    @app.get("/api/folders", dependencies=token_only)
+    async def folders() -> dict:
+        """What the folder option of New scan can read. Outside Docker: any folder in the home
+        folder, so nothing is listed."""
+        if shared is None:
+            return {"shared": False, "host": "", "host_known": False, "inside": "", "projects": []}
+        return {
+            "shared": True,
+            "host": shared.host,
+            "host_known": shared.host_known,
+            "inside": str(shared.inside),
+            "projects": shared.projects(),
+        }
 
     @app.post("/api/scans", dependencies=token_and_origin)
     async def new_scan(body: NewScan) -> dict:

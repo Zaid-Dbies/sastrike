@@ -8,6 +8,7 @@ runs
 kb
 live
 targets
+projects
 tests
 docs
 **/__pycache__

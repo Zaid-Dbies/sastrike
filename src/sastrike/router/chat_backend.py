@@ -25,6 +25,7 @@ from sastrike.router.common import (
     AssistantTurn,
     FunctionCall,
     ModelRefusedError,
+    RateLimitGate,
     TurnResponse,
     add_usage,
     parse_answer,
@@ -69,6 +70,7 @@ class ChatBackend:
         self.name = name
         self._models_cfg = models_cfg
         self._max_retries = max_retries
+        self._gate = RateLimitGate()
         self._client = AsyncOpenAI(api_key=api_key, base_url=base_url, timeout=timeout, max_retries=0)
 
     async def complete(
@@ -120,6 +122,7 @@ class ChatBackend:
             retryable=(RateLimitError, APIConnectionError),
             status_error=APIStatusError,
             max_retries=self._max_retries,
+            gate=self._gate,
             name="chat_backend",
         )
         return self._read(response, config, response_model)

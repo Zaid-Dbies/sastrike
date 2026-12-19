@@ -29,6 +29,7 @@ from sastrike.router.common import (
     AssistantTurn,
     FunctionCall,
     ModelRefusedError,
+    RateLimitGate,
     TurnResponse,
     add_usage,
     parse_answer,
@@ -65,6 +66,7 @@ class AnthropicBackend:
             )
         self._models_cfg = models_cfg
         self._max_retries = max_retries
+        self._gate = RateLimitGate()
         # max_retries=0: retries happen in one place (with_retries), as in the OpenAI backend.
         self._client = anthropic.AsyncAnthropic(api_key=api_key, base_url=base_url, timeout=timeout, max_retries=0)
 
@@ -116,6 +118,7 @@ class AnthropicBackend:
             retryable=(anthropic.RateLimitError, anthropic.APIConnectionError),
             status_error=anthropic.APIStatusError,
             max_retries=self._max_retries,
+            gate=self._gate,
             name="anthropic_backend",
         )
         return self._read(message, config, response_model)

@@ -61,6 +61,44 @@ export function mount(root) {
     const modelInput = h("input", { type: "text", autocomplete: "off", spellcheck: "false", list: "model-names", "aria-label": "Model", value: state.model || "", disabled: !!state.model_locked });
     const keyInput = h("input", { type: "password", autocomplete: "off", "aria-label": "API key" });
     const choiceHint = h("p", { class: "muted" });
+
+    // Optional: the user's own price for the model they named, and a model for the Auditor alone.
+    // Prices are in US dollars per million tokens, the way providers list them.
+    const shown = (value) => (value === null || value === undefined ? "" : String(value));
+    const priceBox = (label, value) => h("input", { type: "number", min: "0", step: "any", inputmode: "decimal", class: "price-input", placeholder: "0.00", "aria-label": label, value: shown(value) });
+    const priceBoxes = (saved, whose) => {
+      const p = saved || {};
+      return [priceBox(`${whose}: input price`, p.input), priceBox(`${whose}: output price`, p.output), priceBox(`${whose}: cached input price (optional)`, p.cached_input)];
+    };
+    const prices = priceBoxes(state.price, "Model");
+    const auditorInput = h("input", { id: "auditor-model", type: "text", autocomplete: "off", spellcheck: "false", list: "model-names", "aria-label": "Auditor model", placeholder: "Same model as the other steps", value: state.auditor_model || "", disabled: !!state.auditor_model_locked });
+    const auditorPrices = priceBoxes(state.auditor_price, "Auditor model");
+    const PRICE_PARTS = ["Input", "Output", "Cached input (optional)"];
+    const priceGroup = (title, boxes) =>
+      h(
+        "div",
+        { class: "price-group" },
+        h("div", { class: "price-title", text: `${title}, in US dollars per million tokens` }),
+        h("div", { class: "price-row" }, boxes.map((box, i) => h("label", { class: "price-cell" }, h("span", { class: "muted", text: PRICE_PARTS[i] }), box))),
+      );
+    // A price belongs to a named model. While its model box is empty the boxes are switched off.
+    // Only `disabled` changes here: nothing is rebuilt while someone is typing.
+    function showPriceBoxes() {
+      for (const box of prices) box.disabled = modelInput.value.trim() === "";
+      for (const box of auditorPrices) box.disabled = auditorInput.value.trim() === "";
+    }
+    modelInput.addEventListener("input", showPriceBoxes);
+    auditorInput.addEventListener("input", showPriceBoxes);
+    const priceOf = (boxes) => {
+      const [input, output, cached] = boxes.map((box) => (box.disabled || box.value.trim() === "" ? null : Number(box.value)));
+      return input === null && output === null && cached === null ? null : { input, output, cached_input: cached };
+    };
+    const restore = (boxes, saved) => {
+      const p = saved || {};
+      [p.input, p.output, p.cached_input].forEach((value, i) => {
+        boxes[i].value = shown(value);
+      });
+    };
     const chosen = () => (providerSelect ? byProvider.get(providerSelect.value) : null);
     function showChoice() {
       const p = chosen();
@@ -78,11 +116,18 @@ export function mount(root) {
     }
     if (providerSelect) {
       providerSelect.addEventListener("change", () => {
-        if (!state.model_locked) modelInput.value = providerSelect.value === state.provider ? state.model || "" : "";
+        const same = providerSelect.value === state.provider;
+        if (!state.model_locked) modelInput.value = same ? state.model || "" : "";
+        // A model name and its price belong to the provider they were saved for.
+        if (!state.auditor_model_locked) auditorInput.value = same ? state.auditor_model || "" : "";
+        restore(prices, same ? state.price : null);
+        restore(auditorPrices, same ? state.auditor_price : null);
+        showPriceBoxes();
         showChoice();
       });
     }
     showChoice();
+    showPriceBoxes();
 
     const keyMessage = h("div", {});
     const saveButton = h("button", { class: "primary", text: providers.length ? "Save" : "Save key" });
@@ -93,6 +138,9 @@ export function mount(root) {
         if (providerSelect) {
           body.provider = providerSelect.value;
           body.model = modelInput.value.trim();
+          body.auditor_model = auditorInput.value.trim();
+          body.price = priceOf(prices);
+          body.auditor_price = priceOf(auditorPrices);
         }
         await api.post("/api/setup/key", body);
         keyInput.value = "";
@@ -125,6 +173,17 @@ export function mount(root) {
     }[state.key];
     const hasKey = state.key !== "missing";
     const modelsInUse = state.models_in_use || [];
+    // What a million tokens are counted at for each model in use, so the estimate can be checked.
+    const priceSource = {
+      yours: "Your price.",
+      list: "From Sastrike's price list.",
+      rough: "Sastrike has no price for this model, so it counts a high one: the estimate is rough and the spending limit stops early. Type the real price below.",
+    };
+    const perMillion = (n) => `$${Number(Number(n).toFixed(4))}`;
+    const priceLines = (state.prices_in_use || []).map((p) =>
+      line(p.source !== "rough", `${p.model}: ${perMillion(p.input)} in, ${perMillion(p.output)} out, ${perMillion(p.cached_input)} cached, per million tokens`, priceSource[p.source] || ""),
+    );
+    const moreIsSet = !!(state.price || state.auditor_model || state.auditor_price);
 
     const engines = state.engines || [];
     const byName = new Map(engines.map((e) => [e.name, e]));
@@ -175,10 +234,24 @@ export function mount(root) {
             "ul",
             { class: "checklist" },
             line(hasKey, keyText, "The key is stored on this computer and is never shown again."),
-            state.model_problem ? line(false, state.model_problem, "") : modelsInUse.length ? line(true, modelsInUse.length === 1 ? `Model: ${modelsInUse[0]}` : `Models: ${modelsInUse.join(", ")}`, state.price_note || "") : null,
+            state.model_problem ? line(false, state.model_problem, "") : modelsInUse.length ? line(true, modelsInUse.length === 1 ? `Model: ${modelsInUse[0]}` : `Models: ${modelsInUse.join(", ")}`, priceLines.length ? "" : state.price_note || "") : null,
+            state.model_problem ? null : priceLines,
           ),
           providerSelect ? h("div", { class: "row-inline" }, providerSelect, modelInput, modelList) : null,
           providerSelect ? choiceHint : null,
+          providerSelect
+            ? h(
+                "details",
+                { class: "more-choice", open: moreIsSet ? "" : null },
+                h("summary", { text: "Your own prices, and another model for the Auditor (optional)" }),
+                priceGroup("Price of the model above", prices),
+                h("p", { class: "muted", text: "Fill this in when Sastrike has no price for the model you named, or when it costs something else where you buy it (OpenRouter, for example). The estimate and the spending limit then use your numbers. Leave Cached input empty if you are not sure: it is then counted at the input price." }),
+                h("div", { class: "field" }, h("label", { for: "auditor-model", text: "Auditor model" }), auditorInput),
+                h("p", { class: "muted", text: "The Auditor is the second AI step: it re-checks every finding and removes false positives. Name a model here to run it on another model than the rest, from the same provider. Leave it empty to use the same one." }),
+                priceGroup("Price of the Auditor model", auditorPrices),
+                state.auditor_model_locked ? h("p", { class: "muted", text: "The Auditor model is set in your shell environment (SASTRIKE_AUDITOR_MODEL). Change it there." }) : null,
+              )
+            : null,
           state.provider_locked ? h("p", { class: "muted", text: "The provider is set in your shell environment (SASTRIKE_PROVIDER). Change it there." }) : null,
           state.model_locked ? h("p", { class: "muted", text: "The model is set in your shell environment (SASTRIKE_MODEL). Change it there." }) : null,
           state.provider_note ? h("p", { class: "bad", text: state.provider_note }) : null,

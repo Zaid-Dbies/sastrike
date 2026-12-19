@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock
 
 import httpx2
 import pytest
-from openai import APIStatusError, RateLimitError
+from openai import APIConnectionError, APIStatusError, RateLimitError
 from pydantic import BaseModel
 
 from sastrike.config import EstimatorConfig, EstimatorPass, ModelsConfig, PriceEntry
@@ -155,7 +155,7 @@ async def test_retries_on_rate_limit_then_succeeds(monkeypatch):
     async def fake_sleep(delay: float) -> None:
         sleeps.append(delay)
 
-    monkeypatch.setattr("sastrike.router.openai_backend.asyncio.sleep", fake_sleep)
+    monkeypatch.setattr("sastrike.router.common.asyncio.sleep", fake_sleep)
 
     config = AgentModelConfig(provider="openai", model="gpt-5", max_output_tokens=8000)
     result = await backend.complete(
@@ -172,7 +172,7 @@ async def test_retries_on_5xx_then_succeeds(monkeypatch):
     backend = OpenAIBackend(models_cfg=_models_cfg(), api_key="sk-test", max_retries=3)
     mock_parse = AsyncMock(side_effect=[_server_error(503), _fake_response()])
     monkeypatch.setattr(backend._client.responses, "parse", mock_parse)
-    monkeypatch.setattr("sastrike.router.openai_backend.asyncio.sleep", AsyncMock())
+    monkeypatch.setattr("sastrike.router.common.asyncio.sleep", AsyncMock())
 
     config = AgentModelConfig(provider="openai", model="gpt-5", max_output_tokens=8000)
     result = await backend.complete(
@@ -189,7 +189,7 @@ async def test_no_retry_on_4xx(monkeypatch):
     mock_parse = AsyncMock(side_effect=[error])
     monkeypatch.setattr(backend._client.responses, "parse", mock_parse)
     sleep_mock = AsyncMock()
-    monkeypatch.setattr("sastrike.router.openai_backend.asyncio.sleep", sleep_mock)
+    monkeypatch.setattr("sastrike.router.common.asyncio.sleep", sleep_mock)
 
     config = AgentModelConfig(provider="openai", model="gpt-5", max_output_tokens=8000)
     with pytest.raises(APIStatusError):
@@ -200,19 +200,56 @@ async def test_no_retry_on_4xx(monkeypatch):
     sleep_mock.assert_not_awaited()
 
 
+def _connection_error() -> APIConnectionError:
+    return APIConnectionError(request=httpx2.Request("POST", "https://api.openai.com/v1/responses"))
+
+
 @pytest.mark.asyncio
 async def test_gives_up_after_max_retries(monkeypatch):
     backend = OpenAIBackend(models_cfg=_models_cfg(), api_key="sk-test", max_retries=2)
-    mock_parse = AsyncMock(side_effect=[_rate_limit_error(), _rate_limit_error(), _rate_limit_error()])
+    mock_parse = AsyncMock(side_effect=[_connection_error(), _connection_error(), _connection_error()])
     monkeypatch.setattr(backend._client.responses, "parse", mock_parse)
-    monkeypatch.setattr("sastrike.router.openai_backend.asyncio.sleep", AsyncMock())
+    monkeypatch.setattr("sastrike.router.common.asyncio.sleep", AsyncMock())
 
     config = AgentModelConfig(provider="openai", model="gpt-5", max_output_tokens=8000)
-    with pytest.raises(RateLimitError):
+    with pytest.raises(APIConnectionError):
         await backend.complete(
             config=config, messages=[ChatMessage(role="user", content="hi")], response_model=Verdict
         )
     assert mock_parse.await_count == 3  # 1 initial + 2 retries
+
+
+@pytest.mark.asyncio
+async def test_a_rate_limit_is_waited_out_past_max_retries(monkeypatch):
+    """A per-minute limit takes up to a minute to reset: it has its own, longer patience (see
+    tests/test_rate_limit_wait.py), and does not use up the few quick retries meant for a dropped
+    connection."""
+    backend = OpenAIBackend(models_cfg=_models_cfg(), api_key="sk-test", max_retries=2)
+    mock_parse = AsyncMock(side_effect=[*[_rate_limit_error() for _ in range(5)], _fake_response()])
+    monkeypatch.setattr(backend._client.responses, "parse", mock_parse)
+    monkeypatch.setattr("sastrike.router.common.asyncio.sleep", AsyncMock())
+
+    config = AgentModelConfig(provider="openai", model="gpt-5", max_output_tokens=8000)
+    result = await backend.complete(
+        config=config, messages=[ChatMessage(role="user", content="hi")], response_model=Verdict
+    )
+    assert result.parsed == Verdict(ok=True, note="fine")
+    assert mock_parse.await_count == 6
+
+
+@pytest.mark.asyncio
+async def test_a_rate_limit_on_one_call_holds_back_the_next_call_on_the_backend(monkeypatch):
+    backend = OpenAIBackend(models_cfg=_models_cfg(), api_key="sk-test")
+    mock_parse = AsyncMock(side_effect=[_rate_limit_error(), _fake_response(), _fake_response()])
+    monkeypatch.setattr(backend._client.responses, "parse", mock_parse)
+    sleep_mock = AsyncMock()  # no time really passes, so the pause is still on when the second call starts
+    monkeypatch.setattr("sastrike.router.common.asyncio.sleep", sleep_mock)
+
+    config = AgentModelConfig(provider="openai", model="gpt-5", max_output_tokens=8000)
+    for _ in range(2):
+        await backend.complete(config=config, messages=[ChatMessage(role="user", content="hi")], response_model=Verdict)
+
+    assert sleep_mock.await_count == 2  # the second call was never refused itself, and still waited
 
 
 @pytest.mark.asyncio
@@ -261,7 +298,7 @@ async def test_a_timed_out_call_is_retried_once_only(monkeypatch) -> None:
     from openai import APITimeoutError
 
     backend = OpenAIBackend(models_cfg=_models_cfg(), api_key="sk-test", max_retries=3)
-    monkeypatch.setattr("sastrike.router.openai_backend.asyncio.sleep", AsyncMock())
+    monkeypatch.setattr("sastrike.router.common.asyncio.sleep", AsyncMock())
     calls = 0
 
     async def slow():
