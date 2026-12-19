@@ -14,6 +14,8 @@ dist/
 # Code you scan goes in targets/ and stays on your machine
 /targets/*
 !/targets/README.md
+# With Docker, folders to scan without zipping go in projects/ (see docker-compose.yml)
+/projects/
 
 # Sample files under tests/fixtures that the rules above would otherwise hide
 !/tests/fixtures/sample-polyglot/.venv/

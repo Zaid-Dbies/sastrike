@@ -133,6 +133,39 @@ def reset(path: Path = ACCOUNT_PATH) -> bool:
     return True
 
 
+# ------------------------------------------------------------------------------- the first-run link
+# The link for creating the account is printed in the terminal that started the server. Started in the
+# background (Docker), that terminal is a log nobody is looking at, so the running server also leaves
+# the link in a file only the owner can read, next to the account. `sastrike ui link` prints it.
+
+
+def first_run_link_path(path: Path = ACCOUNT_PATH) -> Path:
+    return path.with_name("first-run-link")
+
+
+def save_first_run_link(link: str, path: Path = ACCOUNT_PATH) -> None:
+    target = first_run_link_path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    os.chmod(target.parent, 0o700)
+    # O_NOFOLLOW: a planted symlink is not written through.
+    fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(link + "\n")
+    os.chmod(target, 0o600)
+
+
+def read_first_run_link(path: Path = ACCOUNT_PATH) -> str | None:
+    try:
+        link = first_run_link_path(path).read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeDecodeError):
+        return None
+    return link or None
+
+
+def clear_first_run_link(path: Path = ACCOUNT_PATH) -> None:
+    first_run_link_path(path).unlink(missing_ok=True)
+
+
 class Sessions:
     """Signed-in browser sessions, in memory only."""
 
