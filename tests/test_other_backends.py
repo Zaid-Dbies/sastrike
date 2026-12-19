@@ -8,6 +8,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import anthropic
+import httpx2
+import openai
 import pytest
 from pydantic import BaseModel, Field
 
@@ -414,3 +417,66 @@ async def test_router_loop_recovers_from_a_plain_text_answer_on_a_chat_service(m
     assert result.parsed.note == "done"
     second = create.await_args_list[1].kwargs["messages"]
     assert second[-2] == {"role": "assistant", "content": "I think it is fine."} and SUBMIT_TOOL in second[-1]["content"]
+
+
+# ------------------------------------------------------------------------------ too many requests
+
+
+def _too_many_requests(error: type[Exception]) -> Exception:
+    response = httpx2.Response(429, request=httpx2.Request("POST", "https://example.test/v1"))
+    return error("too many requests", response=response, body=None)
+
+
+def _chat_answer():
+    return _chat_reply(calls=[_call(SUBMIT_TOOL, '{"ok": true, "note": "fine"}', "c1")])
+
+
+@pytest.mark.asyncio
+async def test_chat_call_refused_for_too_many_requests_is_waited_out(monkeypatch):
+    """Gemini's free plan refused most of a scan's requests; three quick retries could not outlast a
+    per-minute limit (see tests/test_rate_limit_wait.py for the waiting itself)."""
+    monkeypatch.setattr("sastrike.router.common.asyncio.sleep", AsyncMock())
+    refusals = [_too_many_requests(openai.RateLimitError) for _ in range(5)]
+    backend, create = _chat(monkeypatch, [*refusals, _chat_answer()])
+
+    result = await backend.complete(config=_cfg(model="gemini-4-carbon"), messages=_msgs(), response_model=Verdict)
+
+    assert result.parsed == Verdict(ok=True, note="fine")
+    assert create.await_count == 6
+
+
+@pytest.mark.asyncio
+async def test_chat_refusal_on_one_call_holds_back_the_next_call_on_the_backend(monkeypatch):
+    sleep = AsyncMock()  # no time really passes, so the pause is still on when the second call starts
+    monkeypatch.setattr("sastrike.router.common.asyncio.sleep", sleep)
+    backend, _ = _chat(monkeypatch, [_too_many_requests(openai.RateLimitError), _chat_answer(), _chat_answer()])
+
+    for _ in range(2):
+        await backend.complete(config=_cfg(model="gemini-4-carbon"), messages=_msgs(), response_model=Verdict)
+
+    assert sleep.await_count == 2  # the second call was never refused itself, and still waited
+
+
+@pytest.mark.asyncio
+async def test_claude_call_refused_for_too_many_requests_is_waited_out(monkeypatch):
+    monkeypatch.setattr("sastrike.router.common.asyncio.sleep", AsyncMock())
+    refusals = [_too_many_requests(anthropic.RateLimitError) for _ in range(5)]
+    backend, send = _claude(monkeypatch, [*refusals, _claude_text('{"ok": true, "note": "fine"}')])
+
+    result = await backend.complete(config=_cfg(), messages=_msgs(), response_model=Verdict)
+
+    assert result.parsed == Verdict(ok=True, note="fine")
+    assert send.await_count == 6
+
+
+@pytest.mark.asyncio
+async def test_claude_refusal_on_one_call_holds_back_the_next_call_on_the_backend(monkeypatch):
+    sleep = AsyncMock()  # no time really passes, so the pause is still on when the second call starts
+    monkeypatch.setattr("sastrike.router.common.asyncio.sleep", sleep)
+    answer = _claude_text('{"ok": true, "note": "fine"}')
+    backend, _ = _claude(monkeypatch, [_too_many_requests(anthropic.RateLimitError), answer, answer])
+
+    for _ in range(2):
+        await backend.complete(config=_cfg(), messages=_msgs(), response_model=Verdict)
+
+    assert sleep.await_count == 2  # the second call was never refused itself, and still waited
