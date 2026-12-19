@@ -125,6 +125,59 @@ def _family_for_path(path: str) -> str | None:
     return None
 
 
+# A language whose files are scanned but that has no manifest file (requirements.txt, package.json,
+# composer.json, ...) is listed as its plain stack, with what to call its files in the evidence.
+_PLAIN_STACK = {
+    "php": (Stack.PHP_GENERIC, ".php"),
+    "python": (Stack.PYTHON_GENERIC, ".py"),
+    "js": (Stack.JS_GENERIC, "JavaScript or TypeScript"),
+}
+
+
+def _source_family(path: str) -> str | None:
+    """The language family of a source file by its extension, None for anything else."""
+    lower = path.lower()
+    if lower.endswith(".php"):
+        return "php"
+    if lower.endswith(".py"):
+        return "python"
+    if any(lower.endswith(ext) for ext in _JS_EXTENSIONS):
+        return "js"
+    return None
+
+
+def _with_languages_seen_in_files(
+    stacks: list[StackDetection], entries: list[AnalysisSetEntry]
+) -> list[StackDetection]:
+    """`stacks` (found from manifest files) plus the plain stack of every language that has files in
+    the analysis set and no manifest. Without this a folder of source files with no manifest has "no
+    language", and next to another language's manifest its engines are skipped as irrelevant.
+
+    Only included files count, so a vendored or minified file never adds a language. The added
+    stacks come after the manifest ones, which keep their order, and the entries are given their
+    stack again from the longer list."""
+    seen = Counter(family for e in entries if e.included and (family := _source_family(e.path)))
+    known = {_STACK_FAMILY.get(sd.stack) for sd in stacks}
+    added = [
+        StackDetection(
+            stack=_PLAIN_STACK[family][0],
+            root=".",
+            evidence=[f"{count} {_PLAIN_STACK[family][1]} file{'' if count == 1 else 's'}, no manifest file"],
+            version=None,
+        )
+        for family, count in sorted(seen.items())
+        if family not in known
+    ]
+    if not added:
+        return stacks
+    combined = [*stacks, *added]
+    for e in entries:
+        if e.included or e.stack is not None:
+            e.stack = stack_for(e.path, combined)
+    log.info("analysis_set.languages_without_manifest", stacks=[sd.stack.value for sd in added])
+    return combined
+
+
 def stack_for(path: str, stacks: list[StackDetection]) -> Stack | None:
     """Longest matching stack root wins. Ties broken by extension family, then input order."""
     candidates: list[StackDetection] = []
@@ -391,6 +444,7 @@ def build_analysis_set(
         entries.append(_make_entry(rel, size_bytes, language, stack, True, None, digest))
 
     entries.sort(key=lambda e: e.path)
+    stacks = _with_languages_seen_in_files(stacks, entries)
 
     effective_incremental = mode == ScanMode.INCREMENTAL and baseline is not None
     for e in entries:

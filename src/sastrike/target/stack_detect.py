@@ -3,6 +3,9 @@
 Walks up to depth 3 (directories), skipping vendor-ish dirs, looking for composer.json,
 package.json, and Python manifests (manage.py, pyproject.toml, requirements*.txt, setup.py).
 Multiple stacks in one repo are expected (e.g. a Laravel backend + a React frontend).
+
+A language with source files and no manifest is not found here: `build_analysis_set` adds it, from
+the files that will actually be scanned, so read a run's stacks from its analysis set.
 """
 
 from __future__ import annotations

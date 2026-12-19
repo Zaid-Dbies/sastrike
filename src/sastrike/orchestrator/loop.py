@@ -226,6 +226,8 @@ async def _step_analysis_set(run: Run):
         atomic_write_json(run.run_dir / "aset.json", aset.model_dump(mode="json"))
         run.checkpoint.mark_done(unit)
         run.save_checkpoint()
+        # The analysis set adds the languages that have files but no manifest file.
+        stacks = aset.stacks
 
     manifest.stacks = stacks
     manifest.mode = aset.mode
