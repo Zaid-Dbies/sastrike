@@ -28,6 +28,8 @@ estimated cost before any code is sent to a model, and nothing is sent until you
   when it reaches the limit.
 - **Secrets stay home.** Keys, passwords and tokens are redacted from the source before anything
   is sent, and every outgoing message is redacted a second time.
+- **Your choice of AI.** Use a key from OpenAI, Claude, Gemini, OpenRouter, Groq, DeepSeek, Mistral
+  or xAI, or a model on your own machine, and name the model you want.
 - **You decide.** Findings wait for your approval. Your decisions are remembered, so a finding you
   rejected does not come back while the code is unchanged.
 - **Runs locally.** The web UI listens on your machine only, behind an account you create on
@@ -156,7 +158,7 @@ secret scan and little else.
 ### Web UI
 
 - **Account on first use**, created with a one-time code printed in the terminal.
-- **Setup checklist** for the API key, the engines and Docker.
+- **Setup checklist** for the AI provider, model and key, the engines and Docker.
 - **Upload** a zip of up to 1 GB, unpacked into its own folder and never executed.
 - **Live view** of phases, findings and spend, with Stop and Resume.
 - **Dashboard** with totals across every scan and one card per scan.
@@ -346,7 +348,7 @@ src/sastrike/target/        project loading, stack detection, file selection
 src/sastrike/engine/        static-analysis engines and SARIF import/export
 src/sastrike/index/         the code index: routes, flows, feature slices
 src/sastrike/redaction/     secret redaction and the consent prompt
-src/sastrike/router/        model routing per agent
+src/sastrike/router/        model routing per agent, one backend per kind of AI provider
 src/sastrike/governor/      cost estimates and spending limits
 src/sastrike/agents/        the SAST and Auditor agents
 src/sastrike/validation/    checks each finding against the real source
