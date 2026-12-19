@@ -354,3 +354,16 @@ button.big { padding: 13px 14px; font-size: 15px; width: 100%; }
 .lang-card p { margin: 4px 0 8px; font-size: 13px; }
 .checklist.small li { padding: 6px 0; font-size: 13px; }
 @media (prefers-reduced-motion: reduce) { .drop.busy .drop-icon { animation: none; } .drop.big { transition: none; } }
+
+/* Setup: your own prices and the Auditor's model. Three price boxes, each under its own label. */
+.more-choice { margin: 4px 0 14px; }
+.more-choice .field { margin: 14px 0 6px; }
+.price-group { margin: 10px 0 8px; }
+.price-title { font-size: 13px; margin-bottom: 6px; }
+.price-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; align-items: end; }
+.price-cell { display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
+.price-cell .price-input { width: 100%; min-width: 0; }
+.price-cell .price-input:disabled { opacity: 0.45; }
+
+/* New scan in Docker: the folders found in the shared projects folder, to pick one without typing. */
+.project-list { margin: 6px 0 8px; align-items: center; }

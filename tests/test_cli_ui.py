@@ -162,3 +162,94 @@ def test_ui_explains_a_data_folder_it_cannot_use_instead_of_crashing(monkeypatch
     assert "cannot use its data folder" in result.output
     assert "Traceback" not in result.output
     assert not isinstance(result.exception, PermissionError)
+
+
+# --------------------------------------------------------------------------------- `sastrike ui link`
+# Started in the background (Docker, `docker compose up -d`), the first-run link was only in the
+# container's log. `sastrike ui link` prints it, so a start script can show it in the terminal.
+
+
+def _free_port() -> int:
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+def test_ui_link_prints_the_link_the_running_server_printed(tmp_path: Path) -> None:
+    import os
+    import re
+    import signal
+    import subprocess
+    import sys
+
+    port = _free_port()
+    env = {**os.environ, "SASTRIKE_ACCOUNT_FILE": str(tmp_path / "account.json"), "OPENAI_API_KEY": ""}
+    server = subprocess.Popen(
+        [sys.executable, "-m", "sastrike.cli", "ui", "--no-open", "--port", str(port)],
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env,
+    )
+    try:
+        asked = subprocess.run(
+            [sys.executable, "-m", "sastrike.cli", "ui", "link", "--port", str(port), "--wait", "30"],
+            capture_output=True, text=True, env=env, timeout=60, check=False,
+        )
+        server.send_signal(signal.SIGTERM)
+        out, _ = server.communicate(timeout=20)
+    finally:
+        if server.poll() is None:
+            server.kill()
+    assert asked.returncode == 0, asked.stdout + asked.stderr
+    printed = re.search(r"http://127\.0\.0\.1:\d+/\?setup=[A-Za-z0-9_-]{16,}", out.replace("\n", ""))
+    assert printed is not None, out
+    assert printed.group(0) in asked.stdout.replace("\n", "")
+    # nothing is left behind once the server has stopped
+    assert not (tmp_path / "first-run-link").exists()
+
+
+def test_ui_link_fails_plainly_when_nothing_is_running(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("SASTRIKE_ACCOUNT_FILE", str(tmp_path / "account.json"))
+    result = runner.invoke(cli_mod.app, ["ui", "link", "--port", str(_free_port())])
+    assert result.exit_code == 1
+    assert "not running" in result.output and "Traceback" not in result.output
+
+
+def test_ui_link_ignores_a_link_left_behind_by_a_server_that_is_gone(monkeypatch, tmp_path: Path) -> None:
+    from sastrike.dashboard import account
+
+    path = tmp_path / "account.json"
+    monkeypatch.setenv("SASTRIKE_ACCOUNT_FILE", str(path))
+    account.save_first_run_link("http://127.0.0.1:1/?setup=left-over-from-a-crash", path)
+    result = runner.invoke(cli_mod.app, ["ui", "link", "--port", str(_free_port())])
+    assert result.exit_code == 1 and "left-over" not in result.output
+
+
+def test_ui_link_points_to_sign_in_once_an_account_exists(monkeypatch, tmp_path: Path) -> None:
+    from sastrike.dashboard import account
+
+    path = tmp_path / "account.json"
+    monkeypatch.setenv("SASTRIKE_ACCOUNT_FILE", str(path))
+    account.register("zaid", "a long enough password", path)
+    account.save_first_run_link("http://127.0.0.1:1/?setup=only-for-a-reset", path)
+    with socket.socket() as listening:
+        listening.bind(("127.0.0.1", 0))
+        listening.listen(1)
+        port = listening.getsockname()[1]
+        result = runner.invoke(cli_mod.app, ["ui", "link", "--port", str(port)])
+    assert result.exit_code == 0, result.output
+    assert f"http://127.0.0.1:{port}" in result.output and "setup=" not in result.output
+
+
+def test_the_first_run_link_file_is_private(tmp_path: Path) -> None:
+    import stat
+
+    from sastrike.dashboard import account
+
+    path = tmp_path / "data" / "account.json"
+    account.save_first_run_link("http://127.0.0.1:8765/?setup=abc", path)
+    saved = account.first_run_link_path(path)
+    assert account.read_first_run_link(path) == "http://127.0.0.1:8765/?setup=abc"
+    assert stat.S_IMODE(saved.stat().st_mode) == 0o600
+    account.clear_first_run_link(path)
+    assert account.read_first_run_link(path) is None
+    account.clear_first_run_link(path)  # already gone: not an error
+

@@ -542,3 +542,106 @@ def test_approval_route_lists_what_is_still_waiting_by_fingerprint(env) -> None:
     (run_dir / "approvals.json").write_text(json.dumps(approval), encoding="utf-8")
     assert c.get(f"/api/runs/{RUN_ID}/approval").json() == {"approval_id": "approval-1", "remaining": [], "resolved": True}
     assert c.get("/api/runs/not-a-run/approval").status_code == 404
+
+
+# ------------------------------------------------------- your own price, and the Auditor's own model
+
+
+def _choose(client, **extra):
+    body = {"key": GOOD_KEY, "provider": "openrouter", "model": "vendor/main-model", **extra}
+    return client.post("/api/setup/key", json=body)
+
+
+def test_a_price_typed_in_setup_is_saved_and_replaces_the_rough_one(env) -> None:
+    app, _, tmp_path = env
+    c = _client(app)
+    assert "vendor/main-model" in (_choose(c).json() and c.get("/api/setup").json()["price_note"])
+
+    resp = _choose(c, price={"input": 0.4, "output": 1.6, "cached_input": 0.1})
+    assert resp.status_code == 200, resp.text
+    saved = (tmp_path / ".env").read_text(encoding="utf-8")
+    assert "SASTRIKE_PRICE_INPUT=0.4\n" in saved and "SASTRIKE_PRICE_OUTPUT=1.6\n" in saved and "SASTRIKE_PRICE_CACHED_INPUT=0.1\n" in saved
+    state = c.get("/api/setup").json()
+    assert state["price_note"] == ""
+    assert state["price"] == {"input": 0.4, "output": 1.6, "cached_input": 0.1}
+    assert state["prices_in_use"] == [
+        {"model": "vendor/main-model", "input": 0.4, "output": 1.6, "cached_input": 0.1, "source": "yours"}
+    ]
+
+
+def test_saving_again_with_the_price_boxes_empty_removes_the_price(env) -> None:
+    app, _, tmp_path = env
+    c = _client(app)
+    _choose(c, price={"input": 0.4, "output": 1.6})
+    assert _choose(c, price=None).status_code == 200
+    assert "SASTRIKE_PRICE" not in (tmp_path / ".env").read_text(encoding="utf-8")
+    state = c.get("/api/setup").json()
+    assert state["price"] is None and state["prices_in_use"][0]["source"] == "rough"
+
+
+def test_the_auditor_gets_its_own_model_and_price(env) -> None:
+    app, _, tmp_path = env
+    c = _client(app)
+    resp = _choose(c, auditor_model="vendor/audit-model", auditor_price={"input": 2, "output": 8})
+    assert resp.status_code == 200, resp.text
+    saved = (tmp_path / ".env").read_text(encoding="utf-8")
+    assert "SASTRIKE_AUDITOR_MODEL=vendor/audit-model\n" in saved and "SASTRIKE_AUDITOR_PRICE_OUTPUT=8\n" in saved
+    state = c.get("/api/setup").json()
+    assert state["auditor_model"] == "vendor/audit-model"
+    assert state["auditor_price"] == {"input": 2.0, "output": 8.0, "cached_input": None}
+    assert state["models_in_use"] == ["vendor/audit-model", "vendor/main-model"]
+    by_model = {row["model"]: row["source"] for row in state["prices_in_use"]}
+    assert by_model == {"vendor/audit-model": "yours", "vendor/main-model": "rough"}
+    # emptied again: the Auditor goes back to the model of the other steps
+    assert _choose(c, auditor_model="").status_code == 200
+    assert "SASTRIKE_AUDITOR" not in (tmp_path / ".env").read_text(encoding="utf-8")
+    assert c.get("/api/setup").json()["auditor_model"] == ""
+
+
+def test_prices_shown_in_setup_say_where_they_come_from(env) -> None:
+    app, _, _ = env
+    c = _client(app)
+    c.post("/api/setup/key", json={"key": GOOD_KEY, "provider": "anthropic", "model": ""})
+    rows = c.get("/api/setup").json()["prices_in_use"]
+    assert {row["source"] for row in rows} == {"list"}
+    opus = next(row for row in rows if row["model"] == "claude-opus-5-5")
+    assert (opus["input"], opus["output"]) == (4.0, 20.0)
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"price": {"input": 0.4}},  # half a price
+        {"price": {"output": 1.6}},
+        {"price": {"input": -1, "output": 1.6}},
+        {"price": {"input": 0.4, "output": 1e9}},
+        {"price": {"input": 0.4, "output": 1.6, "cached_input": -2}},
+        {"auditor_price": {"input": 1, "output": 2}},  # a price for an Auditor model that is not named
+        {"auditor_model": "has space"},
+        {"auditor_model": "x\nOPENAI_BASE_URL=http://evil.example"},
+    ],
+)
+def test_a_bad_price_or_auditor_model_is_refused_and_nothing_is_written(env, extra) -> None:
+    app, _, tmp_path = env
+    resp = _choose(_client(app), **extra)
+    assert resp.status_code == 422, resp.text
+    assert not (tmp_path / ".env").exists()
+
+
+def test_a_price_needs_the_model_it_is_for(env) -> None:
+    app, _, tmp_path = env
+    resp = _client(app).post(
+        "/api/setup/key", json={"key": GOOD_KEY, "provider": "anthropic", "model": "", "price": {"input": 1, "output": 2}}
+    )
+    assert resp.status_code == 422 and "model" in resp.json()["detail"]
+    assert not (tmp_path / ".env").exists()
+
+
+def test_saving_only_a_key_leaves_prices_and_the_auditor_model_alone(env) -> None:
+    app, _, tmp_path = env
+    c = _client(app)
+    _choose(c, price={"input": 0.4, "output": 1.6}, auditor_model="vendor/audit-model")
+    assert c.post("/api/setup/key", json={"key": GOOD_KEY}).status_code == 200
+    saved = (tmp_path / ".env").read_text(encoding="utf-8")
+    assert "SASTRIKE_PRICE_INPUT=0.4" in saved and "SASTRIKE_AUDITOR_MODEL=vendor/audit-model" in saved
+

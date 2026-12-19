@@ -20,8 +20,6 @@ adapter, consistent with `complete()`.
 
 from __future__ import annotations
 
-import asyncio
-import random
 from typing import Any, TypeVar
 
 from openai import (
@@ -34,7 +32,6 @@ from openai import (
 from pydantic import BaseModel
 
 from sastrike.config import ModelsConfig
-from sastrike.logging import get_logger
 from sastrike.router.base import (
     AgentModelConfig,
     ChatMessage,
@@ -42,17 +39,14 @@ from sastrike.router.base import (
     ToolSpec,
     Usage,
 )
+from sastrike.router.common import RateLimitGate, with_retries
 
 T = TypeVar("T", bound=BaseModel)
-
-logger = get_logger(__name__)
 
 # A high-effort reasoning call over a large slice can take several minutes before the first byte comes
 # back. A short timeout abandons a call the provider may still finish (and bill) and starts it again.
 DEFAULT_TIMEOUT_S = 600.0
 DEFAULT_MAX_RETRIES = 3
-# A call that timed out once will most likely time out again; one more try, then report the failure.
-MAX_TIMEOUT_RETRIES = 1
 
 
 class ConfigError(Exception):
@@ -81,6 +75,7 @@ class OpenAIBackend:
         self.name = name
         self._models_cfg = models_cfg
         self._max_retries = max_retries
+        self._gate = RateLimitGate()
         # max_retries=0: retries happen in one place (_with_retries). The SDK's own default of two
         # more tries per call would multiply with ours.
         self._client = AsyncOpenAI(api_key=api_key, base_url=base_url, timeout=timeout, max_retries=0)
@@ -221,25 +216,12 @@ class OpenAIBackend:
     # -- retries ---------------------------------------------------------------------------------
 
     async def _with_retries(self, fn: Any) -> Any:
-        attempt = 0
-        timeouts = 0
-        while True:
-            try:
-                return await fn()
-            except APITimeoutError as exc:
-                timeouts += 1
-                if timeouts > MAX_TIMEOUT_RETRIES:
-                    raise
-                retryable_exc: Exception = exc
-            except (RateLimitError, APIConnectionError) as exc:
-                retryable_exc = exc
-            except APIStatusError as exc:
-                if exc.status_code < 500:
-                    raise
-                retryable_exc = exc
-            attempt += 1
-            if attempt > self._max_retries:
-                raise retryable_exc
-            delay = min(8.0, 0.5 * (2 ** (attempt - 1))) + random.uniform(0, 0.25)
-            logger.warning("openai_backend.retry", attempt=attempt, delay=round(delay, 3))
-            await asyncio.sleep(delay)
+        return await with_retries(
+            fn,
+            timeout_error=APITimeoutError,
+            retryable=(RateLimitError, APIConnectionError),
+            status_error=APIStatusError,
+            max_retries=self._max_retries,
+            gate=self._gate,
+            name="openai_backend",
+        )

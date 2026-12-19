@@ -25,6 +25,13 @@ export function mount(root) {
   const dropHint = h("span", { class: "muted", text: "or click to choose one · up to 1 GB" });
   const drop = h("div", { class: "drop big", tabindex: "0", role: "button" }, h("div", { class: "drop-icon", "aria-hidden": "true", text: "↑" }), dropTitle, dropHint, fileInput);
   const folder = h("input", { type: "text", placeholder: "/Users/you/code/my-app", spellcheck: "false", "aria-label": "Folder path" });
+  // The folder option is built once. What it says depends on where Sastrike runs: on this computer
+  // it reads any folder in the home folder; in Docker it reads only the one folder shared with it.
+  const folderLabel = h("label", { text: "Folder path (inside your home folder)" });
+  const folderHint = h("p", { class: "muted", text: "The folder is read where it is. Nothing is copied or changed." });
+  const projectRow = h("div", { class: "segmented project-list hidden" });
+  const folderPanel = h("div", { class: "field" }, folderLabel, projectRow, folder, folderHint);
+  let projects = []; // [path, button] for each folder found in the shared folder
   const custom = h("input", { type: "number", min: "0.5", max: "1000", step: "0.5", placeholder: "Other", "aria-label": "Other spending limit in USD", class: "preset-input" });
   const noAudit = h("input", { type: "checkbox", id: "no-audit" });
   const go = h("button", { class: "primary big", text: "Estimate cost — free" });
@@ -72,16 +79,70 @@ export function mount(root) {
     drop.classList.remove("over");
     sendFile(e.dataTransfer.files[0]);
   });
-  folder.addEventListener("input", () => refresh());
+  // Typing must never rebuild the page: a field that is taken out of the page and put back loses the
+  // cursor, and every letter then needs another click. Typing only updates what depends on the text.
+  folder.addEventListener("input", () => {
+    markProjects();
+    updateStart();
+  });
   custom.addEventListener("input", () => {
     budget = custom.value.trim() === "" ? null : Number(custom.value);
-    refresh();
+    markPresets();
+    updateStart();
   });
 
   function option(row, label, active, onPick) {
     const button = h("button", { type: "button", class: active ? "active" : "", text: label });
     button.addEventListener("click", onPick);
     row.appendChild(button);
+    return button;
+  }
+
+  // The spending-limit buttons are built once and only re-marked afterwards, so the "Other" box next
+  // to them stays where it is while it is typed in.
+  const presets = [null, ...PRESETS].map((amount) => [
+    amount,
+    option(presetRow, amount === null ? "Default" : `$${amount}`, false, () => {
+      budget = amount;
+      custom.value = "";
+      markPresets();
+      updateStart();
+    }),
+  ]);
+  presetRow.appendChild(custom);
+
+  function markPresets() {
+    for (const [amount, button] of presets) button.classList.toggle("active", budget === amount);
+  }
+
+  function markProjects() {
+    for (const [path, button] of projects) button.classList.toggle("active", folder.value.trim() === path);
+  }
+
+  // In Docker: say which folder is shared and offer what is in it, so nothing has to be typed.
+  function showShared(shared) {
+    if (!shared || !shared.shared) return;
+    const where = shared.host_known ? shared.host : "the projects folder next to docker-compose.yml";
+    folderLabel.textContent = "Folder to scan";
+    folder.placeholder = `${shared.host_known ? shared.host : shared.inside}/my-app`;
+    folderHint.textContent = `Sastrike runs in Docker, so it can read only the folders inside ${where} on your computer. Put the project there, or set SASTRIKE_PROJECTS to the folder that holds your projects and start Sastrike again. The folder is read where it is. Nothing is copied or changed.`;
+    replace(projectRow);
+    projects = (shared.projects || []).map((p) => [
+      p.path,
+      option(projectRow, p.name, false, () => {
+        folder.value = p.path;
+        markProjects();
+        updateStart();
+      }),
+    ]);
+    if (!projects.length) projectRow.appendChild(h("span", { class: "muted", text: `No folders in ${where} yet.` }));
+    projectRow.classList.remove("hidden");
+    markProjects();
+  }
+
+  function updateStart() {
+    const ready = source === "zip" ? !!uploaded : folder.value.trim() !== "";
+    go.disabled = !ready || (budget !== null && !(budget > 0));
   }
 
   function refresh() {
@@ -94,26 +155,8 @@ export function mount(root) {
       source = "folder";
       refresh();
     });
-    replace(
-      sourceBody,
-      source === "zip"
-        ? drop
-        : h("div", { class: "field" }, h("label", { text: "Folder path (inside your home folder)" }), folder, h("p", { class: "muted", text: "The folder is read where it is. Nothing is copied or changed." })),
-    );
-    replace(presetRow);
-    option(presetRow, "Default", budget === null, () => {
-      budget = null;
-      custom.value = "";
-      refresh();
-    });
-    for (const amount of PRESETS) {
-      option(presetRow, `$${amount}`, budget === amount, () => {
-        budget = amount;
-        custom.value = "";
-        refresh();
-      });
-    }
-    presetRow.appendChild(custom);
+    replace(sourceBody, source === "zip" ? drop : folderPanel);
+    markPresets();
     replace(modeRow);
     option(modeRow, "Automatic", mode === "auto", () => {
       mode = "auto";
@@ -127,8 +170,7 @@ export function mount(root) {
       mode === "auto"
         ? "The first scan of a project reads everything. Later scans read only the files that changed, which costs less."
         : "Reads every file again, even ones that have not changed since the last scan.";
-    const ready = source === "zip" ? !!uploaded : folder.value.trim() !== "";
-    go.disabled = !ready || (budget !== null && !(budget > 0));
+    updateStart();
   }
 
   go.addEventListener("click", async () => {
@@ -163,6 +205,11 @@ export function mount(root) {
         h("a", { href: "#/setup", text: "Open Setup" }),
       );
     })
+    .catch(() => {});
+
+  api
+    .get("/api/folders")
+    .then(showShared)
     .catch(() => {});
 
   replace(

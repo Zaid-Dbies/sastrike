@@ -693,21 +693,33 @@ def _run_web(port: int | None, *, control: bool, open_browser: bool) -> None:
 
 
 async def _serve_dashboard(cfg, *, control: bool, open_browser: bool) -> None:
+    from sastrike.dashboard import account
     from sastrike.dashboard.server import DashboardServer, RunRegistry
 
+    account_path = account.default_path()
+    if control:
+        # Before the server listens: a link left behind by a server that was killed must be gone by
+        # the time the port answers, because `sastrike ui link` trusts the file once the port is open.
+        _forget_first_run_link(account_path)
     registry = RunRegistry(cfg.runs_path())
     server = await DashboardServer.start(cfg, registry, control=control)
-    from sastrike.dashboard import account
 
     url = server.url()
     console.print(f"[cyan]Sastrike is running at[/cyan] {url}  [dim](Ctrl+C to stop)[/dim]")
-    if control and not account.exists(account.default_path()):
-        # First run: the account can only be created with this one-time code, so nobody else on this
-        # machine can create it first.
+    if control:
+        # The account can only be created with this one-time code, so nobody else on this machine can
+        # create it first. It is also left in a private file for `sastrike ui link`, kept while the
+        # server runs so that the link still works after `sastrike ui reset-account`.
         code = server.server.config.app.state.setup_code
-        url = f"{url}/?setup={code}"
-        console.print(f"[cyan]First run.[/cyan] Create your account here: {url}")
-        console.print(f"[dim]Setup code, if the page asks for it: {code}[/dim]")
+        first_run_url = f"{url}/?setup={code}"
+        try:
+            account.save_first_run_link(first_run_url, account_path)
+        except OSError:
+            pass  # the link is still printed below; only `sastrike ui link` goes without
+        if not account.exists(account_path):
+            url = first_run_url
+            console.print(f"[cyan]First run.[/cyan] Create your account here: {url}")
+            console.print(f"[dim]Setup code, if the page asks for it: {code}[/dim]")
     if open_browser:
         webbrowser.open(url)
     # Ctrl+C, closing the terminal, `kill`, or a service manager stopping the process all end here, so
@@ -731,7 +743,28 @@ async def _serve_dashboard(cfg, *, control: bool, open_browser: bool) -> None:
         for sig in handled:
             loop.remove_signal_handler(sig)
         await server.stop()
+        if control:
+            _forget_first_run_link(account_path)
         console.print("Sastrike stopped. Any scan that was running is paused and can be resumed.")
+
+
+def _forget_first_run_link(account_path: Path) -> None:
+    from sastrike.dashboard import account
+
+    try:
+        account.clear_first_run_link(account_path)
+    except OSError:
+        pass  # a data folder that cannot be written to is reported where it matters, not here
+
+
+def _something_listens(host: str, port: int) -> bool:
+    import socket
+
+    try:
+        with socket.create_connection((host, port), timeout=1):
+            return True
+    except OSError:
+        return False
 
 
 @ui_app.callback()
@@ -759,6 +792,57 @@ def ui_reset_account(yes: bool = typer.Option(False, "--yes", help="Skip the con
         raise typer.Exit(code=1)
     account.reset(path)
     console.print("Account deleted. Open the UI to create a new one.")
+
+
+@ui_app.command("link")
+def ui_link(
+    port: int | None = typer.Option(None, "--port", help="The port the web UI listens on (default: the configured one)"),
+    wait: float = typer.Option(0.0, "--wait", min=0.0, help="Seconds to wait for the web UI to come up"),
+) -> None:
+    """Print the address of the running web UI. Until an account exists, that is the one-time link
+    for creating it, so it never has to be looked up in a log (see start.sh)."""
+    import time
+
+    from sastrike.dashboard import account
+    from sastrike.dashboard.server import public_url
+
+    cfg, _, _ = load_config()
+    if port is not None:
+        cfg.dashboard.port = port
+    listen_port = cfg.dashboard.port
+    # Inside the Docker image the address people open has the port published on their computer.
+    url = public_url(cfg)
+    path = account.default_path()
+    deadline = time.monotonic() + wait
+    running = False
+    while True:
+        running = _something_listens("127.0.0.1", listen_port)
+        if running:
+            if account.exists(path):
+                console.print(f"[cyan]Sastrike is running at[/cyan] {url}", soft_wrap=True)
+                console.print("Sign in with the account you created.")
+                return
+            link = account.read_first_run_link(path)
+            if link:
+                console.print(f"[cyan]First run.[/cyan] Create your account here: {link}", soft_wrap=True)
+                console.print(f"[dim]Setup code, if the page asks for it: {link.rpartition('setup=')[2]}[/dim]", soft_wrap=True)
+                return
+        if time.monotonic() >= deadline:
+            break
+        time.sleep(0.25)
+    if running:
+        console.print(
+            f"[red]error:[/red] something is listening on port {listen_port}, but it left no first-run link. "
+            "Restart Sastrike and run this again.",
+            soft_wrap=True,
+        )
+    else:
+        console.print(
+            f"[red]error:[/red] Sastrike is not running here (nothing is listening on port {listen_port}). "
+            "Start it with `sastrike ui`, or `docker compose up -d` when you use Docker.",
+            soft_wrap=True,
+        )
+    raise typer.Exit(code=1)
 
 
 @app.command()

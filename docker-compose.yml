@@ -1,9 +1,20 @@
 # Sastrike on your own computer:
 #
-#     docker compose up
+#     ./start.sh
 #
-# Then open http://127.0.0.1:8765 . The first start prints a one-time link for creating your account;
-# read it with `docker compose logs sastrike`.
+# starts it and prints the link to open. The first start prints a one-time link for creating your
+# account. To see the link again at any time:
+#
+#     docker compose exec sastrike sastrike ui link
+#
+# (`docker compose up -d` works too; `./start.sh` is that plus the link.)
+#
+# To scan a folder without zipping it, put it in the `projects` folder next to this file, or point
+# SASTRIKE_PROJECTS at the folder that already holds your projects:
+#
+#     SASTRIKE_PROJECTS=~/code ./start.sh
+#
+# Sastrike can read that folder and nothing else on your computer, and cannot write to it.
 #
 # Everything Sastrike keeps (your account, the API key, uploads, scans, your decisions) lives in the
 # `sastrike-data` volume, so it survives updates. `docker compose down -v` deletes it.
@@ -30,13 +41,15 @@ services:
       SASTRIKE_PUBLIC_PORT: "${SASTRIKE_PORT:-8765}"
       SASTRIKE_PHP_WORK: /php-work
       SASTRIKE_PHP_COMPOSER: /php-composer
+      # Where the shared projects folder is on your computer, so that the New scan screen can show
+      # it and accept paths the way you know them.
+      SASTRIKE_HOST_PROJECTS: "${SASTRIKE_PROJECTS:-${PWD:-.}/projects}"
     volumes:
       - sastrike-data:/data
       - php-work:/php-work
       - php-composer:/php-composer
-      # To scan a folder without zipping it, mount it read-only under /home/sastrike/projects and type
-      # that path on the New scan screen:
-      # - ~/code/my-project:/home/sastrike/projects/my-project:ro
+      # The folders you can scan without zipping them, read-only. See the top of this file.
+      - "${SASTRIKE_PROJECTS:-${PWD:-.}/projects}:/home/sastrike/projects:ro"
     cap_drop:
       - ALL
     security_opt:

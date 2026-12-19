@@ -29,6 +29,12 @@ def default_env_path() -> Path:
 KEY_NAME = "OPENAI_API_KEY"
 PROVIDER_NAME = "SASTRIKE_PROVIDER"
 MODEL_NAME = "SASTRIKE_MODEL"
+AUDITOR_MODEL_NAME = "SASTRIKE_AUDITOR_MODEL"
+# (input, output, cached input): the user's own price for the model named above each, per million tokens.
+PRICE_NAMES = ("SASTRIKE_PRICE_INPUT", "SASTRIKE_PRICE_OUTPUT", "SASTRIKE_PRICE_CACHED_INPUT")
+AUDITOR_PRICE_NAMES = (
+    "SASTRIKE_AUDITOR_PRICE_INPUT", "SASTRIKE_AUDITOR_PRICE_OUTPUT", "SASTRIKE_AUDITOR_PRICE_CACHED_INPUT",
+)
 _KEY_RE = re.compile(r"^[A-Za-z0-9_\-.]{20,300}$")
 
 
@@ -127,34 +133,85 @@ def checked_choice(provider: str, model: str | None, current: str | None = None)
     """(provider, model or None) when both can be saved from the web UI, else InvalidChoiceError.
     A provider the UI does not offer (`custom`) is accepted only when it is `current`, the one already
     in use: its key and model can be changed, but the web UI cannot switch to it."""
-    from sastrike.router.providers import MODEL_NAME_RE, PROVIDERS
+    from sastrike.router.providers import PROVIDERS
 
     name = provider.strip().lower() if isinstance(provider, str) else ""
     info = PROVIDERS.get(name)
     if info is None or not (info.in_ui or name == current):
         raise InvalidChoiceError("Choose one of the listed providers.")
+    model = checked_model(model)
+    if info.needs_model and not model:
+        raise InvalidChoiceError(f"{info.label} has no built-in model list. Type the name of the model to use.")
+    return name, model
+
+
+def checked_model(model: str | None) -> str | None:
+    """A model name that can be saved, None for an empty one, else InvalidChoiceError."""
+    from sastrike.router.providers import MODEL_NAME_RE
+
     model = model.strip() if isinstance(model, str) else ""
     if model and not MODEL_NAME_RE.fullmatch(model):
         raise InvalidChoiceError(
             "That does not look like a model name. Use the name the provider lists, for example "
             "claude-opus-5-5: letters, digits, dots, dashes, colons or slashes, with no spaces."
         )
-    if info.needs_model and not model:
-        raise InvalidChoiceError(f"{info.label} has no built-in model list. Type the name of the model to use.")
-    return name, model or None
+    return model or None
+
+
+def checked_price(
+    price_in: float | None, price_out: float | None, cached: float | None, *, model: str | None, whose: str
+) -> tuple[str, str, str | None] | None:
+    """The user's price for `model` as the three values to save (input, output, cached input or
+    None), None when every box was left empty, else InvalidChoiceError. `whose` names the model in
+    the message ("the model", "the Auditor model")."""
+    from sastrike.config import MAX_CUSTOM_PRICE, price_number
+
+    if price_in is None and price_out is None and cached is None:
+        return None
+    if not model:
+        raise InvalidChoiceError(
+            f"Name {whose} this price is for. With no model named, Sastrike uses its recommended "
+            "models, which have their own prices."
+        )
+    if price_in is None or price_out is None:
+        raise InvalidChoiceError(
+            f"Give both prices for {whose}: what a million tokens cost going in, and coming out."
+        )
+    numbers = [price_number(value) for value in (price_in, price_out, cached)]
+    if numbers[0] is None or numbers[1] is None or (cached is not None and numbers[2] is None):
+        raise InvalidChoiceError(
+            f"A price is a number of US dollars per million tokens, from 0 to {MAX_CUSTOM_PRICE:,.0f}."
+        )
+    return _price_text(numbers[0]), _price_text(numbers[1]), None if numbers[2] is None else _price_text(numbers[2])
+
+
+def _price_text(value: float) -> str:
+    return format(value, ".10g")
 
 
 def save_setup(
-    env_path: Path, *, key: str | None = None, key_env: str = KEY_NAME, provider: str | None = None, model: str | None = None
+    env_path: Path,
+    *,
+    key: str | None = None,
+    key_env: str = KEY_NAME,
+    provider: str | None = None,
+    model: str | None = None,
+    auditor_model: str | None = None,
+    price: tuple[str, str, str | None] | None = None,
+    auditor_price: tuple[str, str, str | None] | None = None,
 ) -> None:
-    """Save a key (when given) and the provider and model choice (when a provider is given) in one
-    write, so the file never holds a new key with an old choice. Values must already be checked
-    (`checked_key`, `checked_choice`)."""
+    """Save a key (when given) and the whole choice (when a provider is given: the provider, the
+    model, the Auditor's model and the prices; one left out is removed) in one write, so the file
+    never holds a new key with an old choice. Values must already be checked (`checked_key`,
+    `checked_choice`, `checked_model`, `checked_price`)."""
     values: dict[str, str | None] = {}
     if key is not None:
         values[key_env] = key
     if provider is not None:
         values[PROVIDER_NAME] = provider
         values[MODEL_NAME] = model
+        values[AUDITOR_MODEL_NAME] = auditor_model
+        values.update(zip(PRICE_NAMES, price or (None, None, None), strict=True))
+        values.update(zip(AUDITOR_PRICE_NAMES, auditor_price or (None, None, None), strict=True))
     if values:
         _write_settings(env_path, values)

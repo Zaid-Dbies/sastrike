@@ -17,6 +17,25 @@ from sastrike.logging import get_logger
 logger = get_logger(__name__)
 
 HISTORY_LIMIT = 10
+# How far past scans may move an estimate. A project with almost nothing for the Auditor to re-check,
+# or one that needed far more model turns than usual, is a fact about that project, not about the
+# next one: without limits a single such scan put the next estimate at a hundredth of the real cost.
+MIN_FACTOR = 0.25
+MAX_FACTOR = 4.0
+
+
+def _bounded(ratio: float) -> float:
+    return min(MAX_FACTOR, max(MIN_FACTOR, ratio))
+
+
+def _ai_review_incomplete(run_dir: Path) -> bool:
+    """True when some unit of the AI review failed (a rate limit, a refused request). Such a scan
+    was charged for less work than was estimated, so its cost says nothing about a full one."""
+    try:
+        coverage = json.loads((run_dir / "agents" / "sast" / "coverage.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return bool(isinstance(coverage, dict) and coverage.get("failed_units"))
 
 
 class CalibrationFactors(dict[str, float]):
@@ -39,7 +58,7 @@ def load_calibration(runs_dir: Path) -> CalibrationFactors:
     for agent, entry in raw.items():
         history = entry.get("history") or []
         if history:
-            factors[agent] = entry.get("factor", median(history))
+            factors[agent] = _bounded(entry.get("factor", median(history)))
     return factors
 
 
@@ -55,6 +74,9 @@ def update_calibration(runs_dir: Path, run_dir: Path) -> CalibrationFactors:
 
     if not estimate_path.exists():
         logger.warning("calibration.no_estimate", run_dir=str(run_dir))
+        return load_calibration(runs_dir)
+    if _ai_review_incomplete(run_dir):
+        logger.warning("calibration.skipped_incomplete_ai_review", run_dir=str(run_dir))
         return load_calibration(runs_dir)
 
     estimate_data = json.loads(estimate_path.read_text(encoding="utf-8"))
@@ -83,13 +105,13 @@ def update_calibration(runs_dir: Path, run_dir: Path) -> CalibrationFactors:
         actual_usd = actual_by_agent.get(agent)
         if actual_usd is None or estimated_usd <= 0:
             continue
-        ratio = actual_usd / estimated_usd
+        ratio = _bounded(actual_usd / estimated_usd)
         entry = raw.get(agent, {"history": []})
         history = list(entry.get("history", []))
         history.append(ratio)
         history = history[-HISTORY_LIMIT:]
         entry["history"] = history
-        entry["factor"] = median(history)
+        entry["factor"] = _bounded(median(history))
         raw[agent] = entry
 
     calibration_path.parent.mkdir(parents=True, exist_ok=True)
@@ -99,5 +121,5 @@ def update_calibration(runs_dir: Path, run_dir: Path) -> CalibrationFactors:
     for agent, entry in raw.items():
         history = entry.get("history") or []
         if history:
-            factors[agent] = entry.get("factor", median(history))
+            factors[agent] = _bounded(entry.get("factor", median(history)))
     return factors

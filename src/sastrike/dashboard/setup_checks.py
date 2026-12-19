@@ -99,7 +99,8 @@ def model_choice(env_path: Path) -> dict:
     settings = Settings(_env_file=str(env_path))
     info = get_provider(settings.provider_name())
     raw = load_models_config(settings.sastrike_config_dir)
-    models = raw.for_provider(info.name, settings.sastrike_model)
+    models = settings.chosen_models(raw)
+    mine = settings.custom_prices()
     options = [
         {
             "name": p.name,
@@ -122,15 +123,56 @@ def model_choice(env_path: Path) -> dict:
         "provider_label": info.label,
         "key_env": info.key_env,
         "model": (settings.sastrike_model or "").strip(),
+        # The step that re-checks every finding can run on a model of its own. "": like the others.
+        "auditor_model": (settings.sastrike_auditor_model or "").strip(),
         "models_in_use": sorted({e.model for e in models.agents.values()}),
         "model_problem": models.model_problem() or "",
         "price_note": models.price_note,
+        # The user's own prices, as they typed them (None: none saved).
+        "price": _saved_price(settings.sastrike_price_input, settings.sastrike_price_output, settings.sastrike_price_cached_input),
+        "auditor_price": _saved_price(
+            settings.sastrike_auditor_price_input, settings.sastrike_auditor_price_output, settings.sastrike_auditor_price_cached_input
+        ),
+        # What a million tokens are counted at for every model in use, and where that figure is from:
+        # "yours" (typed in Setup), "list" (Sastrike's price list) or "rough" (no price known).
+        "prices_in_use": _prices_in_use(models, raw, mine),
+        "auditor_model_locked": bool(os.environ.get(keystore.AUDITOR_MODEL_NAME, "").strip()),
         # set in the shell (or the container's environment): the web UI cannot change it
         "provider_locked": bool(os.environ.get(keystore.PROVIDER_NAME, "").strip()),
         "model_locked": bool(os.environ.get(keystore.MODEL_NAME, "").strip()),
         "provider_note": settings.provider_note(),
         "providers": options,
     }
+
+
+def _saved_price(price_in: Any, price_out: Any, cached: Any) -> dict | None:
+    from sastrike.config import custom_price, price_number
+
+    if custom_price(price_in, price_out, cached) is None:
+        return None
+    return {"input": price_number(price_in), "output": price_number(price_out), "cached_input": price_number(cached)}
+
+
+def _prices_in_use(models: Any, raw: Any, mine: dict) -> list[dict]:
+    from sastrike.router.pricing import UnknownModelPrice, price_for
+    from sastrike.router.providers import MODEL_NOT_SET
+
+    rows: list[dict] = []
+    for model in sorted({e.model for e in models.agents.values()} - {MODEL_NOT_SET}):
+        try:
+            price = price_for(model, models.prices)
+        except UnknownModelPrice:
+            continue
+        if model in mine:
+            source = "yours"
+        else:
+            try:
+                price_for(model, raw.prices)
+                source = "list"
+            except UnknownModelPrice:
+                source = "rough"
+        rows.append({"model": model, "input": price.input, "output": price.output, "cached_input": price.cached_input, "source": source})
+    return rows
 
 
 def setup_state(cfg: Any, env_path: Path | None = None) -> dict:

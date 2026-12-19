@@ -3,6 +3,7 @@ No secret is ever read from YAML; no behaviour is ever hardcoded that belongs in
 
 from __future__ import annotations
 
+import math
 import os
 from pathlib import Path
 from typing import Any
@@ -175,6 +176,13 @@ class SastrikeConfig(BaseModel):
         return p if p.is_absolute() else data_root() / p
 
 
+# The agent that re-checks every finding. It can be given a model of its own (see `for_provider`).
+AUDITOR_AGENT = "auditor"
+# A price typed by the user, in USD per million tokens. Far above any real price; it only keeps a
+# slip of the finger (or a pasted total) from turning into a budget that stops at once or never.
+MAX_CUSTOM_PRICE = 10_000.0
+
+
 class PriceEntry(BaseModel):
     input: float
     cached_input: float
@@ -228,16 +236,29 @@ class ModelsConfig(BaseModel):
     temperature_unsupported_prefixes: list[str] = Field(default_factory=list)
     estimator: EstimatorConfig
 
-    def for_provider(self, provider: str | None, model: str | None) -> ModelsConfig:
+    def for_provider(
+        self,
+        provider: str | None,
+        model: str | None,
+        *,
+        auditor_model: str | None = None,
+        prices: dict[str, PriceEntry] | None = None,
+    ) -> ModelsConfig:
         """This config with every agent pointed at `provider`. `model`, when given, is used for every
         agent; otherwise each agent gets the provider's model for its tier. A provider with no model
         list and no `model` gets a placeholder (see `model_problem`), so a half-finished setup can
-        still be opened and fixed. Models with no price get `fallback_price`, and `price_note` says so."""
+        still be opened and fixed. `auditor_model`, when given, is used for the Auditor alone: the
+        step that re-checks every finding may run on another model than the one that finds them.
+
+        `prices` are the user's own prices by model name. For a model in use they win over the list
+        in models.yaml (the same model can cost something else through another service). Models
+        with no price at all get `fallback_price`, and `price_note` says so."""
         from sastrike.router.providers import DEFAULT_PROVIDER, MODEL_NOT_SET, get_provider
 
         name = get_provider(provider).name
         model = (model or "").strip() or None
-        if name == DEFAULT_PROVIDER and model is None:
+        auditor_model = (auditor_model or "").strip() or None
+        if name == DEFAULT_PROVIDER and model is None and auditor_model is None and not prices:
             return self
         tiers = self.providers.get(name, {})
         agents: dict[str, AgentModelEntry] = {}
@@ -248,11 +269,16 @@ class ModelsConfig(BaseModel):
                 chosen = entry.model
             else:
                 chosen = tiers.get(entry.tier or "", "") or MODEL_NOT_SET
+            if agent == AUDITOR_AGENT and auditor_model is not None:
+                chosen = auditor_model
             agents[agent] = entry.model_copy(update={"provider": name, "model": chosen})
 
-        prices = dict(self.prices)
+        in_use = {e.model for e in agents.values()} - {MODEL_NOT_SET}
+        table = dict(self.prices)
+        table.update({m: price for m, price in (prices or {}).items() if m in in_use})
+        prices = table
         unpriced: list[str] = []
-        for chosen in sorted({e.model for e in agents.values()} - {MODEL_NOT_SET}):
+        for chosen in sorted(in_use):
             known = chosen in prices or any(chosen.startswith(key) for key in prices)
             if not known and self.fallback_price is not None:
                 prices[chosen] = self.fallback_price
@@ -310,6 +336,17 @@ class Settings(BaseSettings):
     # Which provider the AI steps use (router/providers.py), and optionally one model for every step.
     sastrike_provider: str | None = None
     sastrike_model: str | None = None
+    # One model for the Auditor alone (the step that re-checks findings). Empty: like the other steps.
+    sastrike_auditor_model: str | None = None
+    # Your own price for SASTRIKE_MODEL / SASTRIKE_AUDITOR_MODEL, in USD per million tokens, for a
+    # model Sastrike has no price for (or that costs something else where you buy it). Kept as text
+    # so that a slip in `.env` is ignored instead of stopping Sastrike from starting.
+    sastrike_price_input: str | None = None
+    sastrike_price_output: str | None = None
+    sastrike_price_cached_input: str | None = None
+    sastrike_auditor_price_input: str | None = None
+    sastrike_auditor_price_output: str | None = None
+    sastrike_auditor_price_cached_input: str | None = None
     anthropic_api_key: str | None = None
     gemini_api_key: str | None = None
     openrouter_api_key: str | None = None
@@ -341,6 +378,35 @@ class Settings(BaseSettings):
             f"{PROVIDERS[DEFAULT_PROVIDER].label} is used. Known names: {', '.join(PROVIDERS)}."
         )
 
+    def custom_prices(self) -> dict[str, PriceEntry]:
+        """The user's own prices by model name. A price counts only when it names both what a
+        million tokens cost going in and coming out, and when the model it is for is named too."""
+        named = (
+            (self.sastrike_model, self.sastrike_price_input, self.sastrike_price_output, self.sastrike_price_cached_input),
+            (
+                self.sastrike_auditor_model,
+                self.sastrike_auditor_price_input,
+                self.sastrike_auditor_price_output,
+                self.sastrike_auditor_price_cached_input,
+            ),
+        )
+        out: dict[str, PriceEntry] = {}
+        for model, price_in, price_out, cached in named:
+            name = (model or "").strip()
+            price = custom_price(price_in, price_out, cached)
+            if name and price is not None:
+                out[name] = price
+        return out
+
+    def chosen_models(self, raw: ModelsConfig) -> ModelsConfig:
+        """`raw` (models.yaml as written) with this choice of provider, models and prices applied."""
+        return raw.for_provider(
+            self.provider_name(),
+            self.sastrike_model,
+            auditor_model=self.sastrike_auditor_model,
+            prices=self.custom_prices(),
+        )
+
     def api_key_for(self, provider: str | None = None) -> str | None:
         from sastrike.router.providers import get_provider
 
@@ -360,6 +426,27 @@ class Settings(BaseSettings):
 
     def has_model_key(self) -> bool:
         return bool(self.api_key_for())
+
+
+def price_number(value: object) -> float | None:
+    """A price as a number, or None when it is empty or not a usable price."""
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        number = float(str(value).strip())
+    except ValueError:
+        return None
+    return number if math.isfinite(number) and 0 <= number <= MAX_CUSTOM_PRICE else None
+
+
+def custom_price(price_in: object, price_out: object, cached: object = None) -> PriceEntry | None:
+    """A price from what the user gave, or None unless both the input and the output price are
+    usable. With no cached price, cached text is counted at the full input price: the careful side."""
+    number_in, number_out = price_number(price_in), price_number(price_out)
+    if number_in is None or number_out is None:
+        return None
+    number_cached = price_number(cached)
+    return PriceEntry(input=number_in, cached_input=number_in if number_cached is None else number_cached, output=number_out)
 
 
 def load_settings() -> Settings:
@@ -394,7 +481,7 @@ def load_config(config_dir: Path | None = None) -> tuple[SastrikeConfig, ModelsC
     settings = load_settings()
     cdir = Path(config_dir or settings.sastrike_config_dir or os.environ.get("SASTRIKE_CONFIG_DIR") or DEFAULT_CONFIG_DIR)
     cfg = SastrikeConfig.model_validate(_read_yaml(cdir / "sastrike.yaml"))
-    models = load_models_config(cdir).for_provider(settings.provider_name(), settings.sastrike_model)
+    models = settings.chosen_models(load_models_config(cdir))
     if settings.sastrike_dashboard_port:
         cfg.dashboard.port = settings.sastrike_dashboard_port
     if settings.sastrike_budget_usd:

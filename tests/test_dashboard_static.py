@@ -147,3 +147,34 @@ def test_estimate_screen_warns_when_a_php_project_is_scanned_without_docker() ->
     code = _read("estimate.js")
     assert "/api/setup" in code
     assert "Docker is not running" in code and "PHP" in code
+
+
+def test_typing_on_the_new_scan_screen_does_not_rebuild_the_page() -> None:
+    """A field that is taken out of the page and put back loses the cursor. The folder path and the
+    "Other" spending limit were rebuilt on every keystroke, so each letter needed another click."""
+    code = _code("new.js")
+    handlers = [part.split("\n  });", 1)[0].split("\n", 1) for part in code.split('.addEventListener("input",')[1:]]
+    typed = [first if first.rstrip().endswith(");") else first + "\n" + rest[0] for first, *rest in handlers]
+    assert len(typed) >= 2, "the folder path and the Other limit both react to typing"
+    for body in typed:
+        assert "render(" not in body and "refresh(" not in body and "replace(" not in body, body
+
+
+def test_typing_on_the_setup_screen_does_not_rebuild_the_page() -> None:
+    """The model, price and Auditor boxes only switch other boxes on and off while they are typed in."""
+    code = _code("setup.js")
+    handlers = [part.split("\n", 1)[0] for part in code.split('.addEventListener("input",')[1:]]
+    assert len(handlers) >= 2, "the model box and the Auditor model box both react to typing"
+    for first_line in handlers:
+        assert first_line.strip() == "showPriceBoxes);", first_line
+    body = code.split("function showPriceBoxes() {", 1)[1].split("\n    }", 1)[0]
+    assert "render(" not in body and "replace(" not in body and "load(" not in body, body
+
+
+def test_the_folder_option_is_built_once_and_only_relabelled_for_docker() -> None:
+    """When the list of shared folders arrives, the folder box must stay where it is: it may already
+    be in use."""
+    code = _code("new.js")
+    shown = code.split("function showShared(shared) {", 1)[1].split("\n  }\n", 1)[0]
+    assert "replace(projectRow)" in shown and "replace(sourceBody" not in shown and "refresh(" not in shown
+

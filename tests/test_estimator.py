@@ -240,3 +240,23 @@ def test_cache_hit_fraction_lowers_cost_without_changing_tokens():
     assert a["sast"].input_tokens == b["sast"].input_tokens      # same work
     assert b["sast"].usd < a["sast"].usd                          # cheaper
     assert cached.total_usd < no_cache.total_usd
+
+
+def test_each_step_is_priced_with_the_price_of_its_own_model() -> None:
+    """The Auditor can run on another model than the scanner: its row must be counted at that model's
+    price, not at the scanner's."""
+    from sastrike.router.base import Usage
+    from sastrike.router.pricing import usd_for
+
+    cheap = PriceEntry(input=0.4, cached_input=0.1, output=1.6)
+    cfg = _models_cfg().for_provider("openrouter", "gpt-5", auditor_model="vendor/audit-model", prices={"vendor/audit-model": cheap})
+    result = estimate(_aset(100_000), cfg, 100.0, 1.0, CalibrationFactors(), cache_hit_fraction=0.5)
+
+    rows = {row.agent: row for row in result.per_agent}
+    assert rows["sast"].model == "gpt-5" and rows["auditor"].model == "vendor/audit-model"
+    for agent, price in (("sast", cfg.prices["gpt-5"]), ("auditor", cheap)):
+        row = rows[agent]
+        usage = Usage(input_tokens=row.input_tokens, output_tokens=row.output_tokens, cached_input_tokens=row.input_tokens // 2)
+        assert row.usd == pytest.approx(usd_for(usage, price))
+    assert result.subtotal_usd == pytest.approx(sum(row.usd for row in result.per_agent))
+

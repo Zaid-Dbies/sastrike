@@ -168,3 +168,93 @@ def test_what_the_user_is_told_covers_every_provider_the_agents_really_use():
     assert egress_targets(_cfg(), _settings(openai_base_url="https://proxy.example/v1")) == ("openai", "proxy.example")
     custom = _cfg().for_provider("custom", "m")
     assert egress_targets(custom, _settings(sastrike_provider="custom", openai_base_url="http://localhost:11434/v1")) == ("custom", "localhost")
+
+
+# ------------------------------------------------------- your own price, and the Auditor's own model
+
+
+def _full_cfg() -> ModelsConfig:
+    cfg = _cfg()
+    agents = {**cfg.agents, "auditor": AgentModelEntry(provider="openai", model="gpt-5.5", tier="strong", max_output_tokens=16000)}
+    return cfg.model_copy(update={"agents": agents})
+
+
+def test_a_price_given_for_a_named_model_replaces_the_rough_fallback():
+    mine = PriceEntry(input=0.4, cached_input=0.1, output=1.6)
+    out = _cfg().for_provider("openrouter", "vendor/some-model", prices={"vendor/some-model": mine})
+    assert price_for("vendor/some-model", out.prices) == mine
+    assert out.price_note == ""
+
+
+def test_a_price_given_for_a_model_that_has_a_list_price_wins_over_the_list():
+    """The same model can cost something else through another service (OpenRouter, a reseller)."""
+    mine = PriceEntry(input=6.0, cached_input=6.0, output=36.0)
+    out = _cfg().for_provider("openrouter", "gpt-5.5", prices={"gpt-5.5": mine})
+    assert price_for("gpt-5.5", out.prices) == mine
+
+
+def test_a_price_for_a_model_that_is_not_in_use_is_ignored():
+    out = _cfg().for_provider("anthropic", None, prices={"vendor/some-model": PriceEntry(input=1, cached_input=1, output=1)})
+    assert "vendor/some-model" not in out.prices
+
+
+def test_the_auditor_can_use_another_model_than_the_other_steps():
+    out = _full_cfg().for_provider("openrouter", "vendor/main-model", auditor_model="vendor/audit-model")
+    assert out.agents["auditor"].model == "vendor/audit-model"
+    assert out.agents["sast"].model == "vendor/main-model" and out.agents["orchestrator"].model == "vendor/main-model"
+    assert {e.provider for e in out.agents.values()} == {"openrouter"}
+    assert "vendor/audit-model" in out.price_note and "vendor/main-model" in out.price_note
+
+
+def test_the_auditor_model_alone_keeps_the_recommended_models_for_the_rest():
+    out = _full_cfg().for_provider("openai", None, auditor_model="gpt-5.4-nano")
+    assert out.agents["auditor"].model == "gpt-5.4-nano" and out.agents["sast"].model == "gpt-5.5"
+    claude = _full_cfg().for_provider("anthropic", None, auditor_model="claude-haiku-5-5")
+    assert claude.agents["auditor"].model == "claude-haiku-5-5" and claude.agents["sast"].model == "claude-opus-5-5"
+
+
+def test_a_provider_that_needs_a_model_still_needs_the_main_one():
+    out = _full_cfg().for_provider("groq", None, auditor_model="some/audit-model")
+    assert out.model_problem() is not None
+
+
+def test_settings_carry_the_prices_and_the_auditor_model_from_the_env_file(tmp_path):
+    env = tmp_path / ".env"
+    env.write_text(
+        "SASTRIKE_PROVIDER=openrouter\nSASTRIKE_MODEL=vendor/main-model\n"
+        "SASTRIKE_PRICE_INPUT=0.4\nSASTRIKE_PRICE_OUTPUT=1.6\nSASTRIKE_PRICE_CACHED_INPUT=0.1\n"
+        "SASTRIKE_AUDITOR_MODEL=vendor/audit-model\n"
+        "SASTRIKE_AUDITOR_PRICE_INPUT=2\nSASTRIKE_AUDITOR_PRICE_OUTPUT=8\n",
+        encoding="utf-8",
+    )
+    settings = Settings(_env_file=str(env))
+    assert settings.custom_prices() == {
+        "vendor/main-model": PriceEntry(input=0.4, cached_input=0.1, output=1.6),
+        # no cached price given: cached text is counted at the full input price
+        "vendor/audit-model": PriceEntry(input=2.0, cached_input=2.0, output=8.0),
+    }
+    models = settings.chosen_models(_full_cfg())
+    assert models.agents["auditor"].model == "vendor/audit-model" and models.price_note == ""
+    assert price_for(models.agents["sast"].model, models.prices).output == 1.6
+    assert price_for(models.agents["auditor"].model, models.prices).output == 8.0
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        "SASTRIKE_PRICE_INPUT=0.4\n",  # half a price is no price
+        "SASTRIKE_PRICE_INPUT=-1\nSASTRIKE_PRICE_OUTPUT=2\n",
+        "SASTRIKE_PRICE_INPUT=nan\nSASTRIKE_PRICE_OUTPUT=2\n",
+    ],
+)
+def test_an_unusable_price_in_the_env_file_is_ignored_not_fatal(tmp_path, lines):
+    env = tmp_path / ".env"
+    env.write_text("SASTRIKE_PROVIDER=openrouter\nSASTRIKE_MODEL=vendor/main-model\n" + lines, encoding="utf-8")
+    assert Settings(_env_file=str(env)).custom_prices() == {}
+
+
+def test_a_price_without_a_named_model_belongs_to_nothing(tmp_path):
+    env = tmp_path / ".env"
+    env.write_text("SASTRIKE_PRICE_INPUT=0.4\nSASTRIKE_PRICE_OUTPUT=1.6\n", encoding="utf-8")
+    assert Settings(_env_file=str(env)).custom_prices() == {}
+
