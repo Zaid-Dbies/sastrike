@@ -973,8 +973,8 @@ def analysis_set_cmd(path: str = typer.Argument(..., help="Target directory")) -
         console.print(f"[red]error:[/red] {exc}")
         raise typer.Exit(code=1) from exc
 
-    stacks = detect_stacks(target.root)
-    aset = build_analysis_set(target, cfg.analysis_set, stacks)
+    aset = build_analysis_set(target, cfg.analysis_set, detect_stacks(target.root))
+    stacks = aset.stacks  # with the languages that have files but no manifest file
 
     stacks_table = Table(title="Detected stacks")
     stacks_table.add_column("Stack")
@@ -1040,7 +1040,7 @@ async def _index(path: str, *, engines: str | None, no_sca: bool) -> None:
     stacks = detect_stacks(target.root)
     aset = build_analysis_set(target, cfg.analysis_set, stacks)
     atomic_write_json(run.run_dir / "aset.json", aset.model_dump(mode="json"))
-    run.manifest.stacks = stacks
+    run.manifest.stacks = aset.stacks
     run.save()
 
     config_dir = Path(settings.sastrike_config_dir) if settings.sastrike_config_dir else DEFAULT_CONFIG_DIR
