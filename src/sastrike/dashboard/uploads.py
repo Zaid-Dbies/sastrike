@@ -8,6 +8,7 @@ leaves nothing behind. Nothing from an upload is ever executed.
 
 from __future__ import annotations
 
+import os
 import re
 import secrets
 import shutil
@@ -207,6 +208,97 @@ def _flatten_single_folder(dest: Path) -> None:
     holding.rmdir()
 
 
+class FolderNotFoundError(UploadError):
+    """The typed path does not exist where Sastrike runs."""
+
+
+class FolderOutsideHomeError(UploadError):
+    """The typed path exists but is not inside the home folder."""
+
+
+# In Docker the container sees none of the computer's folders. docker-compose.yml shares one folder of
+# projects with it, at `projects` in the container user's home, and names that folder's place on the
+# user's own computer here, so a path can be typed the way the user knows it.
+HOST_PROJECTS_ENV = "SASTRIKE_HOST_PROJECTS"
+SHARED_FOLDER_NAME = "projects"
+
+
+def _path_parts(path: str) -> tuple[bool, list[str]] | None:
+    """(is a Windows path, its parts) for an absolute path with no `..` in it, else None. Only text
+    is looked at: the path is one from another computer's point of view, so nothing is resolved."""
+    text = path.strip()
+    windows = bool(_DRIVE_RE.match(text))
+    if windows:
+        text = text.replace("\\", "/")
+    elif not text.startswith("/"):
+        return None
+    parts = [part for part in text.split("/") if part not in ("", ".")]
+    if ".." in parts or "\x00" in text:
+        return None
+    return windows, parts
+
+
+@dataclass(frozen=True)
+class SharedFolder:
+    """The one folder of projects a container is given. `inside` is where the container sees it,
+    `host` is where it is on the user's computer, as docker-compose.yml was told."""
+
+    inside: Path
+    host: str
+
+    @property
+    def host_known(self) -> bool:
+        """False when compose was given a relative folder ("./projects"): then nobody knows which
+        folder on the computer that is, and paths can only be given as the container sees them."""
+        return _path_parts(self.host) is not None
+
+    def to_inside(self, typed: str) -> Path | None:
+        """Where the container sees a path typed as the user knows it, or None when the path is not
+        inside the shared folder (or is the shared folder itself)."""
+        if not isinstance(typed, str):
+            return None
+        host, path = _path_parts(self.host), _path_parts(typed)
+        if host is None or path is None or host[0] != path[0]:
+            return None
+        windows, root = host
+        parts = path[1]
+        same = (lambda a, b: a.casefold() == b.casefold()) if windows else (lambda a, b: a == b)
+        if len(parts) <= len(root) or not all(same(a, b) for a, b in zip(root, parts, strict=False)):
+            return None
+        return self.inside.joinpath(*parts[len(root) :])
+
+    def projects(self) -> list[dict[str, str]]:
+        """The folders directly inside the shared folder: what can be scanned right now. Each comes
+        with the path to type for it, as the user knows it when that is known."""
+        try:
+            names = sorted(
+                (e.name for e in self.inside.iterdir() if not e.name.startswith(".") and e.is_dir() and not e.is_symlink()),
+                key=str.casefold,
+            )
+        except OSError:
+            return []
+        if not self.host_known:
+            return [{"name": name, "path": str(self.inside / name)} for name in names]
+        separator = "\\" if _DRIVE_RE.match(self.host) else "/"
+        return [{"name": name, "path": f"{self.host.rstrip('/' + chr(92))}{separator}{name}"} for name in names]
+
+    def not_shared_message(self) -> str:
+        where = f"inside {self.host}" if self.host_known else "in the `projects` folder next to docker-compose.yml"
+        return (
+            f"Sastrike runs in Docker and can read only the folders {where} on your computer. "
+            "Move or copy the project into that folder, or upload it as a zip. To share a different "
+            "folder, set SASTRIKE_PROJECTS to it and start Sastrike again."
+        )
+
+
+def shared_from_env(home: Path) -> SharedFolder | None:
+    """The shared folder of projects when Sastrike runs from docker-compose.yml, else None."""
+    host = os.environ.get(HOST_PROJECTS_ENV, "").strip()
+    if not host:
+        return None
+    return SharedFolder(inside=Path(home) / SHARED_FOLDER_NAME, host=host.rstrip("/" + chr(92)) or host)
+
+
 def validate_folder(path: str, *, home: Path, forbidden: list[Path]) -> Path:
     """A folder the user typed: it must exist, be a directory, and (after following symlinks) sit
     strictly inside `home` and outside every `forbidden` folder. Returns the resolved path."""
@@ -215,12 +307,12 @@ def validate_folder(path: str, *, home: Path, forbidden: list[Path]) -> Path:
     try:
         resolved = Path(path.strip()).expanduser().resolve(strict=True)
     except (OSError, RuntimeError) as exc:
-        raise UploadError("That folder does not exist.") from exc
+        raise FolderNotFoundError("That folder does not exist.") from exc
     if not resolved.is_dir():
         raise UploadError("That path is a file, not a folder.")
     home_resolved = Path(home).resolve()
     if resolved == home_resolved or not resolved.is_relative_to(home_resolved):
-        raise UploadError("Choose a folder inside your home folder (not the home folder itself).")
+        raise FolderOutsideHomeError("Choose a folder inside your home folder (not the home folder itself).")
     for bad in forbidden:
         bad_resolved = Path(bad).resolve()
         if resolved == bad_resolved or resolved.is_relative_to(bad_resolved):

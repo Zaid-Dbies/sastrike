@@ -44,7 +44,7 @@ With Docker, nothing else needs to be installed:
 ```sh
 git clone https://github.com/Zaid-Dbies/sastrike.git
 cd sastrike
-docker compose up
+./start.sh
 ```
 
 Open the link it prints. The first visit asks you to create an account, then to choose your AI
@@ -173,9 +173,14 @@ secret scan and little else.
 ### With Docker
 
 ```sh
-docker compose up            # add -d to keep it running in the background
-docker compose logs sastrike # shows the first-run link again
+./start.sh                                    # starts Sastrike in the background and prints the link to open
+docker compose exec sastrike sastrike ui link # prints the link again, whenever you need it
+docker compose down                           # stops it
 ```
+
+`./start.sh` runs `docker compose up -d`, waits until the web UI answers, and prints its address. On
+the first start that is the one-time link for creating your account, with the setup code, so you do
+not have to look for it in the container's log.
 
 This starts three containers. The first holds the web UI, the Python and JavaScript engines,
 Opengrep with its rules, and the dependency checker. The other two are for PHP projects and are
@@ -183,11 +188,15 @@ described below. The first build downloads everything and takes several minutes.
 
 - **Your data** is kept in a Docker volume named `sastrike-data`: the account, the API key,
   uploads, scans and your decisions. It survives updates. `docker compose down -v` deletes it.
-- **Another port:** `SASTRIKE_PORT=9000 docker compose up`.
-- **Update:** `git pull`, then `docker compose up --build`.
+- **Another port:** `SASTRIKE_PORT=9000 ./start.sh`.
+- **Update:** `git pull`, then `./start.sh --build`.
 - **Forgot the password:** `docker compose exec sastrike sastrike ui reset-account`.
-- **Scan a folder without zipping it:** mount it read-only under `/home/sastrike/projects`. The
-  compose file has an example line.
+- **Scan a folder without zipping it:** put it in the `projects` folder next to `docker-compose.yml`,
+  or start Sastrike with the folder that already holds your projects:
+  `SASTRIKE_PROJECTS=~/code ./start.sh`. On the New scan screen, choose "Use a folder on this
+  computer" and pick the project from the list, or type its path as it is on your computer.
+  Sastrike can read that one folder and cannot write to it. It sees nothing else on your computer,
+  so a path outside that folder is refused.
 
 The port is published on `127.0.0.1` only, so the page is reachable from your computer and
 nowhere else. Leave it that way: Sastrike is built for one person on one machine.
@@ -272,10 +281,30 @@ size: the strongest for finding and checking bugs, smaller ones for the report a
 Type a model name, such as `claude-opus-5-5`, and every step uses that model. In `.env` this is
 `SASTRIKE_MODEL`.
 
+**The Auditor's own model.** The Auditor is the second AI step. It re-checks every finding and
+removes false positives. Under "Your own prices, and another model for the Auditor" on the Setup
+page you can name a different model for it, from the same provider. In `.env` this is
+`SASTRIKE_AUDITOR_MODEL`. Leave it empty and the Auditor uses the same model as the other steps.
+
 **Prices.** Estimates and the budget use the price table in `config/models.yaml`. It has prices for
-the OpenAI, Claude and Gemini models listed above. For any other model Sastrike counts a high
-fallback price and says on the Setup page that the estimate is rough. Add the model to the table to
-get real numbers.
+the OpenAI, Claude and Gemini models listed above. The Setup page shows the price counted for each
+model in use and where it comes from. For a model with no price in the table Sastrike counts a high
+fallback price and says that the estimate is rough.
+
+**Your own prices.** For a model from OpenRouter, Groq or any other service, type what the service
+charges on the Setup page: the input price, the output price and, if you know it, the cached input
+price, in US dollars per million tokens. The estimate and the spending limit then use your numbers.
+Your price also wins over the table when the same model costs something else where you buy it. In
+`.env` these are `SASTRIKE_PRICE_INPUT`, `SASTRIKE_PRICE_OUTPUT` and `SASTRIKE_PRICE_CACHED_INPUT`
+for `SASTRIKE_MODEL`, and `SASTRIKE_AUDITOR_PRICE_INPUT`, `SASTRIKE_AUDITOR_PRICE_OUTPUT` and
+`SASTRIKE_AUDITOR_PRICE_CACHED_INPUT` for the Auditor's model. A price needs the model it belongs
+to: with the model box empty, the recommended models and their table prices are used.
+
+**How the estimate is corrected.** After a scan finishes, Sastrike compares what each step cost with
+what it estimated and corrects the next estimate by the typical difference of the last ten scans. A
+scan in which part of the AI review failed, for example because the service refused requests, is
+left out, and the correction is kept between a quarter and four times the calculated cost, so one
+unusual scan cannot make the next estimate useless.
 
 **`custom`** is set in `.env` only, with `OPENAI_BASE_URL` pointing at the service (for Ollama,
 `http://localhost:11434/v1`). The web UI does not offer it, because an address typed into a web form
