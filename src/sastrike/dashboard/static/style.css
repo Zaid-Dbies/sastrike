@@ -296,6 +296,8 @@ details summary { cursor: pointer; color: var(--muted); margin: 8px 0; }
 .cost-rows { display: flex; flex-direction: column; gap: 2px; margin: 16px 0 10px; }
 .cost-row { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(80px, 1fr) 110px; gap: 16px; align-items: center; padding: 10px 0; border-top: 1px solid var(--border); }
 .cost-row.skipped { opacity: 0.55; }
+.cost-basis { border-top: 1px solid var(--border); padding: 12px 0 4px; font-size: 13px; }
+.cost-basis ul { margin: 6px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
 .cost-name, .cost-amount { display: flex; flex-direction: column; }
 .cost-name .muted, .cost-amount .muted { font-size: 12px; }
 .cost-amount { text-align: right; }

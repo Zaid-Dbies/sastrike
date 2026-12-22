@@ -55,6 +55,28 @@ def _no_ambient_openai_key(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _published_prices_in_tmp(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory) -> None:
+    """Published prices (OpenRouter's list) are saved under the data folder, which is the repo itself
+    by default: a list saved there by a real session would change what tests see. And no test may
+    fetch one: the request is replaced by a failure, which the code treats as being offline. A test
+    of the fetching itself passes its own `fetch`."""
+    import httpx
+
+    from sastrike.router import published_prices
+
+    folder = tmp_path_factory.mktemp("published-prices")
+    monkeypatch.setattr(published_prices, "cache_dir", lambda: folder)
+    monkeypatch.setattr(published_prices, "_failed_at", {})
+    monkeypatch.setattr(published_prices, "_read_problems", {})
+    monkeypatch.setattr(published_prices, "_unsaved", {})
+
+    async def no_network(url: str) -> dict:
+        raise httpx.ConnectError(f"no network in tests: {url}")
+
+    monkeypatch.setattr(published_prices, "fetch_json", no_network)
+
+
+@pytest.fixture(autouse=True)
 def _kb_dir_in_tmp(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory) -> None:
     """Project memory: `SastrikeConfig.kb_path()` resolves a RELATIVE `kb_dir` (the default `kb`)
     against the repo root, where the user's real, private verdicts live. No test may ever read or write

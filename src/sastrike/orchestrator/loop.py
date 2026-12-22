@@ -292,6 +292,8 @@ async def _step_estimate(run: Run, aset):
         calibration,
         run_id=run.run_id,
         tokens_override=tokens_override,
+        # Not counted at all, so a scan that skips the audit needs no price for the Auditor's model.
+        leave_out=frozenset({"auditor"}) if manifest.no_audit else frozenset(),
     )
     if manifest.no_audit:
         cost_estimate = _without_auditor(cost_estimate)
@@ -307,12 +309,15 @@ def _without_auditor(est: CostEstimate) -> CostEstimate:
     """`--no-audit`: the Auditor pass never runs, so its row must not count toward the budget check."""
     rows = [r for r in est.per_agent if r.agent != "auditor"]
     subtotal = sum(r.usd for r in rows)
-    scale = (est.total_usd / est.subtotal_usd) if est.subtotal_usd else 1.0
-    total = round(subtotal * scale, 4)
+    if all(r.expected_usd is not None for r in rows):
+        total = round(sum(r.expected_usd or 0.0 for r in rows), 6)  # each step with its own correction
+    else:
+        scale = (est.total_usd / est.subtotal_usd) if est.subtotal_usd else 1.0
+        total = round(subtotal * scale, 6)
     return est.model_copy(
         update={
             "per_agent": rows,
-            "subtotal_usd": round(subtotal, 4),
+            "subtotal_usd": round(subtotal, 6),
             "total_usd": total,
             "within_budget": total <= est.budget_usd,
             "explanation": [*est.explanation, "--no-audit: Auditor pass skipped; its row removed from the estimate"],

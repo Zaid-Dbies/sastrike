@@ -57,6 +57,11 @@ class ModelRefusedError(RuntimeError):
     """The provider declined to answer (a safety filter). `str(exc)` is safe to show the user."""
 
 
+class NoAnswerError(RuntimeError):
+    """The model did not give an answer in the required shape, after being told what was wrong with
+    it. This is about one request: the unit of work that asked is lost, not the scan."""
+
+
 @dataclass(frozen=True)
 class FunctionCall:
     """A tool the model asked for, in the shape the router's loop reads."""
@@ -85,6 +90,26 @@ class TurnResponse:
     tool_calls: list[dict[str, Any]] = field(default_factory=list)
 
 
+def last_note(output: list[Any]) -> str:
+    """What the backend wrote back to the model about its last answer ("" when it wrote nothing)."""
+    for item in reversed(output):
+        if isinstance(item, dict):
+            return str(item.get("output") or item.get("content") or "")
+    return ""
+
+
+def _cost_of_both(a: Usage, b: Usage) -> float | None:
+    """The reported cost of two usages together. When one of them used tokens and has no reported
+    cost, the two have none: counting its share as nothing would show a call as cheaper than it
+    was, so the caller counts the tokens at the price instead."""
+    if a.cost_usd is not None and b.cost_usd is not None:
+        return a.cost_usd + b.cost_usd
+    for known, silent in ((a, b), (b, a)):
+        if known.cost_usd is not None and not (silent.input_tokens or silent.output_tokens):
+            return known.cost_usd
+    return None
+
+
 def add_usage(a: Usage, b: Usage) -> Usage:
     return Usage(
         input_tokens=a.input_tokens + b.input_tokens,
@@ -92,6 +117,7 @@ def add_usage(a: Usage, b: Usage) -> Usage:
         cached_input_tokens=a.cached_input_tokens + b.cached_input_tokens,
         reasoning_tokens=a.reasoning_tokens + b.reasoning_tokens,
         cache_write_tokens=a.cache_write_tokens + b.cache_write_tokens,
+        cost_usd=_cost_of_both(a, b),
     )
 
 

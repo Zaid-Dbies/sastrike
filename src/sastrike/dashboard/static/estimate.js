@@ -43,11 +43,17 @@ export function mount(root, { runId, data, onStarted }) {
   const total = estimate ? Number(estimate.total_usd) : NaN;
   const hasTotal = Number.isFinite(total);
   // Rows that count toward this scan: the audit row is listed but not charged when the audit is skipped.
-  const rows = ((estimate && estimate.per_agent) || []).map((a) => ({ ...a, skipped: noAudit && a.agent === "auditor" }));
-  const biggest = Math.max(0.0001, ...rows.filter((a) => !a.skipped).map((a) => Number(a.usd) || 0));
-  // The total carries a safety margin on top of the steps, so the rows add up to a little less.
+  // Each step shows its expected cost (already corrected by finished scans), so the steps add up to
+  // the total. Estimates saved before that figure existed only have the uncorrected one.
+  const rows = ((estimate && estimate.per_agent) || []).map((a) => ({ ...a, usd: a.expected_usd ?? a.usd, skipped: noAudit && a.agent === "auditor" }));
+  const biggest = Math.max(1e-9, ...rows.filter((a) => !a.skipped).map((a) => Number(a.usd) || 0));
+  // An estimate made before prices had to be real has no expected figure per step, and its total
+  // carries the safety margin of that time: say so instead of claiming that nothing is added.
+  const fromBefore = rows.length > 0 && rows.every((a) => a.expected_usd == null);
   const counted = rows.filter((a) => !a.skipped).reduce((sum, a) => sum + (Number(a.usd) || 0), 0);
-  const margin = hasTotal ? total - counted : 0;
+  const oldMargin = fromBefore && hasTotal ? total - counted : 0;
+  // What the figure rests on: each model's price and where it is from, and what the token counts are.
+  const basis = (estimate && estimate.basis) || [];
 
   // ---- what will be sent: the full notice, plus the key facts pulled out of it
   const notice = h("pre", { class: "consent", text: "Loading…" });
@@ -114,7 +120,7 @@ export function mount(root, { runId, data, onStarted }) {
   const budgetInput = h("input", { type: "number", min: "0.5", max: "1000", step: "0.5", value: String(manifest.budget_usd || ""), "aria-label": "Spending limit in USD" });
   const proceed = h("input", { type: "checkbox", id: "proceed" });
   const proceedRow = h("label", { class: "check hidden", for: "proceed" }, proceed, "Start anyway and stop at the limit");
-  const start = h("button", { class: "primary big", text: `Start scan — estimated $${hasTotal ? total.toFixed(2) : "?"}` });
+  const start = h("button", { class: "primary big", text: `Start scan — estimated ${hasTotal ? money(total) : "$?"}` });
   const overNote = h("div", { class: "note hidden" });
   const meterFill = h("span", {});
   const meterText = h("p", { class: "muted" });
@@ -124,7 +130,8 @@ export function mount(root, { runId, data, onStarted }) {
     const over = hasTotal && total > limit;
     meterFill.style.width = `${limit > 0 && hasTotal ? Math.min(100, (total / limit) * 100) : 0}%`;
     meterFill.parentElement.classList.toggle("over", over);
-    meterText.textContent = hasTotal && limit > 0 ? `The estimate is ${Math.round((total / limit) * 100)}% of your spending limit.` : "";
+    const share = hasTotal && limit > 0 ? (total / limit) * 100 : 0;
+    meterText.textContent = hasTotal && limit > 0 ? `The estimate is ${total > 0 && share < 1 ? "under 1" : Math.round(share)}% of your spending limit.` : "";
     overNote.classList.toggle("hidden", !over);
     overNote.textContent = over
       ? `The estimate (${money(total)}) is above the spending limit (${money(limit)}). Raise the limit, or tick the box to start anyway: the scan will stop when it reaches the limit.`
@@ -203,10 +210,13 @@ export function mount(root, { runId, data, onStarted }) {
                 }),
               )
             : h("p", { class: "empty", text: "No estimate was produced for this scan." }),
-          margin > 0.004
-            ? h("div", { class: "cost-row margin" }, h("div", { class: "cost-name" }, h("strong", { text: "Safety margin" }), h("span", { class: "muted", text: "Added on top, because real scans tend to cost a little more than the count suggests." })), h("div", {}), h("div", { class: "cost-amount" }, h("strong", { text: `+${money(margin)}` })))
+          basis.length
+            ? h("div", { class: "cost-basis" }, h("strong", { text: "What this figure rests on" }), h("ul", {}, basis.map((text) => h("li", { class: "muted", text }))))
             : null,
-          h("p", { class: "muted", text: "This is an estimate, not a quote. The scan pauses if it reaches your spending limit, and you can raise the limit and resume." }),
+          oldMargin > 0.00005
+            ? h("div", { class: "cost-row" }, h("div", { class: "cost-name" }, h("strong", { text: "Safety margin" }), h("span", { class: "muted", text: "This estimate was made by an earlier version of Sastrike, which added a margin on top of the steps." })), h("div", {}), h("div", { class: "cost-amount" }, h("strong", { text: `+${money(oldMargin)}` })))
+            : null,
+          h("p", { class: "muted", text: `${fromBefore ? "" : "Nothing is added on top of the calculation. "}It is an estimate, not a quote: the scan pauses if it reaches your spending limit, and you can raise the limit and resume.` }),
         ),
         // scope
         h(

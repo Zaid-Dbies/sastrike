@@ -28,6 +28,9 @@ class SpendRecord(BaseModel):
     latency_ms: int = 0
     cache_key: str | None = None
     usd: float
+    # Where `usd` is from: "service" (the amount the service said it charged) or "price" (the tokens
+    # it counted, at `price_snapshot`).
+    usd_source: str = "price"
     price_snapshot: PriceEntry
     extra: dict[str, Any] = Field(
         default_factory=dict, description="Per-call facts, e.g. the router's egress_redactions count"

@@ -10,6 +10,7 @@ to the model with the reason, and it tries again on the next turn.
 
 from __future__ import annotations
 
+import math
 from typing import Any, TypeVar
 
 from openai import APIConnectionError, APIStatusError, APITimeoutError, AsyncOpenAI, RateLimitError
@@ -25,9 +26,11 @@ from sastrike.router.common import (
     AssistantTurn,
     FunctionCall,
     ModelRefusedError,
+    NoAnswerError,
     RateLimitGate,
     TurnResponse,
     add_usage,
+    last_note,
     parse_answer,
     portable_schema,
     tool_arguments_json,
@@ -46,6 +49,9 @@ SUBMIT_NUDGE = (
 _REASONING_EFFORT_PROVIDERS = frozenset({"gemini"})
 # Services whose current models always think, with thinking counted against the output limit.
 _THINKING_PROVIDERS = frozenset({"gemini"})
+# Services that say in every answer what the call cost. A `cost` field from any other service is not
+# read: nothing says it means the same.
+_COST_REPORTING_PROVIDERS = frozenset({"openrouter"})
 
 
 class ChatBackend:
@@ -95,8 +101,8 @@ class ChatBackend:
             if turn.output_parsed is not None:
                 return CompletionResult(parsed=turn.output_parsed, usage=usage, model=turn.model, raw=turn.raw)
             items.extend(turn.output)
-            why = _last_note(turn.output)
-        raise RuntimeError(f"the model did not return an answer in the required format. {why}".strip())
+            why = last_note(turn.output)
+        raise NoAnswerError(f"the model did not return an answer in the required format. {why}".strip())
 
     async def complete_with_tools(
         self,
@@ -173,11 +179,11 @@ class ChatBackend:
     # -- response ---------------------------------------------------------------------------------
 
     def _read(self, response: Any, config: AgentModelConfig, response_model: type[T]) -> TurnResponse:
-        usage = _usage(getattr(response, "usage", None))
+        usage = _usage(getattr(response, "usage", None), reports_cost=self.name in _COST_REPORTING_PROVIDERS)
         model = getattr(response, "model", None) or config.model
         choices = getattr(response, "choices", None) or []
         if not choices:
-            raise RuntimeError("the model service returned no answer")
+            raise NoAnswerError("the model service returned no answer")
         choice = choices[0]
         if getattr(choice, "finish_reason", None) == "content_filter":
             raise ModelRefusedError("The model service declined this request (content filter).")
@@ -236,7 +242,27 @@ def _tool_reply(call_id: str, text: str) -> dict[str, Any]:
     return {"type": "function_call_output", "call_id": call_id, "output": text}
 
 
-def _usage(usage: Any) -> Usage:
+def _amount(value: Any) -> float | None:
+    """A reported cost as dollars, or None when it is not a plain amount."""
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    return float(value) if math.isfinite(value) and value >= 0 else None
+
+
+def _reported_cost(usage: Any) -> float | None:
+    """What OpenRouter says the call cost: `usage.cost`, the amount taken from the account (its
+    credits are US dollars). With the user's own provider key that amount is only OpenRouter's fee,
+    and the provider's charge is reported next to it as `cost_details.upstream_inference_cost`."""
+    cost = _amount(getattr(usage, "cost", None))
+    if cost is None:
+        return None
+    # A field the library has no type for arrives as a plain dict.
+    details = getattr(usage, "cost_details", None)
+    raw = details.get("upstream_inference_cost") if isinstance(details, dict) else getattr(details, "upstream_inference_cost", None)
+    return cost + (_amount(raw) or 0.0)
+
+
+def _usage(usage: Any, *, reports_cost: bool = False) -> Usage:
     details_in = getattr(usage, "prompt_tokens_details", None)
     details_out = getattr(usage, "completion_tokens_details", None)
     return Usage(
@@ -244,6 +270,7 @@ def _usage(usage: Any) -> Usage:
         output_tokens=getattr(usage, "completion_tokens", 0) or 0,
         cached_input_tokens=getattr(details_in, "cached_tokens", 0) or 0,
         reasoning_tokens=getattr(details_out, "reasoning_tokens", 0) or 0,
+        cost_usd=_reported_cost(usage) if reports_cost else None,
     )
 
 
@@ -269,9 +296,3 @@ def _conversation(input_items: list[Any]) -> list[dict[str, Any]]:
         messages.append({"role": "user", "content": "Begin."})
     return messages
 
-
-def _last_note(output: list[Any]) -> str:
-    for item in reversed(output):
-        if isinstance(item, dict):
-            return str(item.get("output") or item.get("content") or "")
-    return ""

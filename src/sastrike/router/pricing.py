@@ -3,6 +3,8 @@ against `config/models.yaml`'s `prices` table."""
 
 from __future__ import annotations
 
+from collections.abc import Collection
+
 from sastrike.config import PriceEntry
 from sastrike.router.base import Usage
 
@@ -11,19 +13,42 @@ class UnknownModelPrice(Exception):
     """No price entry (exact or prefix) matches the given model id."""
 
 
-def price_for(model: str, prices: dict[str, PriceEntry]) -> PriceEntry:
-    """Exact match first, then the longest key that `model` starts with. Raises UnknownModelPrice."""
+MAIN_PRICE_SETTINGS = ("SASTRIKE_PRICE_INPUT", "SASTRIKE_PRICE_OUTPUT")
+AUDITOR_PRICE_SETTINGS = ("SASTRIKE_AUDITOR_PRICE_INPUT", "SASTRIKE_AUDITOR_PRICE_OUTPUT")
+
+
+def missing_price_message(models: list[str], settings: tuple[str, ...] = MAIN_PRICE_SETTINGS) -> str:
+    """What to tell the user when `models` have no price. Sastrike never fills one in: a made-up
+    price turned a scan that cost cents into an estimate of sixty dollars. `settings` are the names
+    to set where there is no web UI: the Auditor's model has its own."""
+    names = ", ".join(models)
+    return (
+        f"Sastrike has no price for {names}. Type what your service charges for a million tokens in "
+        f"Setup (without the web UI: set {' and '.join(settings)} in the .env file Sastrike reads). "
+        "A scan needs it to show the real cost and to keep your spending limit."
+    )
+
+
+def price_for(model: str, prices: dict[str, PriceEntry], *, exact_only: Collection[str] = ()) -> PriceEntry:
+    """Exact match first, then the longest key that `model` starts with. Raises UnknownModelPrice.
+
+    `exact_only` are the keys whose price was given for one model by name (typed by the user, or
+    published by the service). Such a price is that model's alone: "vendor/model:fast" is another
+    product than "vendor/model" and may cost something else, so it does not borrow the price.
+    `ModelsConfig.price_of` passes them; use that for a model of the configuration in use."""
     exact = prices.get(model)
     if exact is not None:
         return exact
     best: PriceEntry | None = None
     best_len = -1
     for key, entry in prices.items():
+        if key in exact_only:
+            continue
         if model.startswith(key) and len(key) > best_len:
             best = entry
             best_len = len(key)
     if best is None:
-        raise UnknownModelPrice(f"no price entry (exact or prefix) for model {model!r}")
+        raise UnknownModelPrice(missing_price_message([model]))
     return best
 
 
@@ -46,3 +71,10 @@ def usd_for(usage: Usage, price: PriceEntry) -> float:
         + usage.output_tokens * price.output
     ) / 1_000_000
     return usd
+
+
+def charged_usd(usage: Usage, price: PriceEntry) -> float:
+    """What a call cost: the amount the service says it charged when it says so, else the tokens it
+    counted at `price`. The service's own figure is the one on the user's bill; it also covers what
+    a price list cannot, such as which of several hosts served the call."""
+    return usage.cost_usd if usage.cost_usd is not None else usd_for(usage, price)

@@ -41,7 +41,7 @@ from sastrike.research.schemas import Advisory, ResearchResult, Suggestion, Topi
 from sastrike.research.sources import SafeClient, gather
 from sastrike.research.store import ResearchStore, content_hash
 from sastrike.router.base import ChatMessage, Usage
-from sastrike.router.pricing import price_for, usd_for
+from sastrike.router.pricing import usd_for
 
 log = get_logger(__name__)
 
@@ -110,7 +110,7 @@ def estimate_usd(prompt_chars: int, models_cfg: Any) -> float:
     governor."""
     entry = models_cfg.agents[RESEARCH_AGENT]
     usage = Usage(input_tokens=int(prompt_chars / CHARS_PER_TOKEN), output_tokens=entry.max_output_tokens)
-    return usd_for(usage, price_for(entry.model, models_cfg.prices))
+    return usd_for(usage, models_cfg.price_of(entry.model))
 
 
 # ------------------------------------------------------------------------------------ prompt

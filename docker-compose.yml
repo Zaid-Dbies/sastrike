@@ -36,6 +36,10 @@ services:
     # is built for one person on one machine, not for a network.
     ports:
       - "127.0.0.1:${SASTRIKE_PORT:-8765}:8765"
+    # What the container reaches outside: the AI service you choose on the Setup page, and, when that
+    # is OpenRouter, its public price list (openrouter.ai/api/v1/models, no key) before each estimate.
+    # The provider, model, key and prices are set on the Setup page and kept in the data volume; a
+    # .env file next to this one is not passed into the container.
     environment:
       # Another port on your computer: SASTRIKE_PORT=9000 docker compose up
       SASTRIKE_PUBLIC_PORT: "${SASTRIKE_PORT:-8765}"

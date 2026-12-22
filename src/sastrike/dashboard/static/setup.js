@@ -176,14 +176,18 @@ export function mount(root) {
     // What a million tokens are counted at for each model in use, so the estimate can be checked.
     const priceSource = {
       yours: "Your price.",
+      published: `${state.provider_label || "The service"}'s published price${state.prices_read ? `, read ${state.prices_read}` : ""}.`,
       list: "From Sastrike's price list.",
-      rough: "Sastrike has no price for this model, so it counts a high one: the estimate is rough and the spending limit stops early. Type the real price below.",
+      none: 'Sastrike never makes a price up. Type what your service charges under "Your own prices" below; a scan cannot be estimated or started until then.',
     };
     const perMillion = (n) => `$${Number(Number(n).toFixed(4))}`;
     const priceLines = (state.prices_in_use || []).map((p) =>
-      line(p.source !== "rough", `${p.model}: ${perMillion(p.input)} in, ${perMillion(p.output)} out, ${perMillion(p.cached_input)} cached, per million tokens`, priceSource[p.source] || ""),
+      p.source === "none"
+        ? line(false, `${p.model}: no price is known for this model`, priceSource.none)
+        : line(true, `${p.model}: ${perMillion(p.input)} in, ${perMillion(p.output)} out, ${perMillion(p.cached_input)} cached, per million tokens`, priceSource[p.source] || ""),
     );
-    const moreIsSet = !!(state.price || state.auditor_model || state.auditor_price);
+    // Open where the price is typed when one is missing: that is the next thing to do.
+    const moreIsSet = !!(state.price || state.auditor_model || state.auditor_price || state.price_problem);
 
     const engines = state.engines || [];
     const byName = new Map(engines.map((e) => [e.name, e]));
@@ -204,7 +208,19 @@ export function mount(root) {
       );
     });
     const others = engines.filter((e) => !used.has(e.name));
-    const ready = [hasKey, engines.some((e) => e.ok), state.docker.ok];
+    // The first of the three is the AI model: its key, its name and a price for it. A missing
+    // price blocks every scan, so it cannot count as ready.
+    const modelReady = hasKey && !state.model_problem && !state.price_problem;
+    const ready = [modelReady, engines.some((e) => e.ok), state.docker.ok];
+    const nextStep = !hasKey
+      ? "Add an API key to start scanning."
+      : state.model_problem
+        ? "Name the model to use to start scanning."
+        : state.price_problem
+          ? 'A model in use has no price yet. Type it under "Your own prices" below to start scanning.'
+          : state.docker.ok
+            ? "Everything is set. You can scan any supported project."
+            : "You can scan Python and JavaScript projects now. Start Docker to scan PHP.";
     const readyCount = ready.filter(Boolean).length;
     const progress = h("span", {});
     progress.style.width = `${(readyCount / ready.length) * 100}%`;
@@ -220,7 +236,7 @@ export function mount(root) {
       h(
         "div",
         { class: "card setup-head" },
-        h("div", { class: "grow" }, h("div", { class: "big-money" }, h("span", { text: `${readyCount} of ${ready.length}` }), h("span", { class: "muted", text: " ready" })), h("div", { class: "budget tall ok-bar" }, progress), h("p", { class: "muted", text: hasKey ? (state.docker.ok ? "Everything is set. You can scan any supported project." : "You can scan Python and JavaScript projects now. Start Docker to scan PHP.") : "Add an API key to start scanning." })),
+        h("div", { class: "grow" }, h("div", { class: "big-money" }, h("span", { text: `${readyCount} of ${ready.length}` }), h("span", { class: "muted", text: " ready" })), h("div", { class: "budget tall ok-bar" }, progress), h("p", { class: "muted", text: nextStep })),
         h("div", { class: "row-inline" }, recheck, state.ready ? h("a", { class: "btn primary", href: "#/new", text: "Start a scan →" }) : null),
       ),
       h(

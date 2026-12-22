@@ -30,3 +30,4 @@ dist/
 /tests/fixtures/agents/auditor/audit_result_true_positive.json
 /tests/fixtures/sample-polyglot/config/services.php
 !/tests/fixtures/canary_repo/.env
+/prices/

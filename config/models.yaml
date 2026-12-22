@@ -76,9 +76,9 @@ prices:
   gemini-4-hydrogen:     {input: 1.50, cached_input: 0.075, output: 7.50}
   gemini-3.5-flash-lite: {input: 0.30, cached_input: 0.03,  output: 2.50}
 
-# Counted for a model with no entry above (one you named yourself). Deliberately on the high side, so a
-# budget stops early rather than late. Add the model to `prices` to get real numbers.
-fallback_price: {input: 5.00, cached_input: 5.00, output: 30.00}
+# A model with no entry above (one you named yourself) is counted at the price its service publishes
+# (OpenRouter), or at the price you type in Setup. There is no stand-in price: a model whose price is
+# not known has none, and a scan asks for it first.
 
 # The models used for each tier when a provider other than OpenAI is chosen. Providers not listed here
 # (OpenRouter, Groq, DeepSeek, Mistral, xAI, custom) have no built-in list: name the model in Setup.

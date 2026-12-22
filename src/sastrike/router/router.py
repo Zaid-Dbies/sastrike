@@ -31,8 +31,9 @@ from sastrike.router.base import (
     ToolSpec,
     Usage,
 )
+from sastrike.router.common import ANSWER_ATTEMPTS, NoAnswerError, add_usage, last_note
 from sastrike.router.openai_backend import ConfigError, OpenAIBackend
-from sastrike.router.pricing import price_for, usd_for
+from sastrike.router.pricing import charged_usd, usd_for
 from sastrike.router.providers import ANTHROPIC_BASE_URL, UnknownProviderError, get_provider
 from sastrike.router.tools import (
     ToolArgumentError,
@@ -49,6 +50,9 @@ if TYPE_CHECKING:
 logger = get_logger(__name__)
 
 T = TypeVar("T", bound=BaseModel)
+
+_ANSWER_NOW = "Your answer could not be read. Give your final answer now, in the required format, and nothing else."
+_TOOLS_CLOSED = "The tools are closed: this call was not run. Give your final answer now."
 
 CHARS_PER_TOKEN = 3.5
 TOOL_CONCURRENCY = 4
@@ -146,7 +150,7 @@ class ModelRouter:
         self._check_contract(agent, messages)
         config = self.config_for(agent)
         backend = self._backend_for(config)
-        price = price_for(config.model, self._models_cfg.prices)
+        price = self._models_cfg.price_of(config.model)
         kinds: Counter[str] = Counter()
         messages = self._guard_messages(messages, kinds)
 
@@ -176,7 +180,7 @@ class ModelRouter:
             raise
         latency_ms = int((time.monotonic() - t0) * 1000)
 
-        actual_usd = usd_for(result.usage, price)
+        actual_usd = charged_usd(result.usage, price)
         self._telemetry.record(
             SpendRecord(
                 run_id=self._governor_run_id(),
@@ -189,6 +193,7 @@ class ModelRouter:
                 reasoning_tokens=result.usage.reasoning_tokens,
                 cache_write_tokens=result.usage.cache_write_tokens,
                 usd=actual_usd,
+                usd_source="service" if result.usage.cost_usd is not None else "price",
                 price_snapshot=price,
                 latency_ms=latency_ms,
                 cache_key=cache_key,
@@ -217,6 +222,10 @@ class ModelRouter:
         exceptions and invalid arguments both become a `{"error": ...}` tool result rather than
         aborting the loop.
 
+        Once the turns are used up the tools are closed and the model has to answer. An answer that
+        breaks the required shape goes back to it with the reason, `ANSWER_ATTEMPTS` times in all,
+        as in `complete()`: before, one malformed last answer lost the whole unit of work.
+
         State carries forward as a single growing `input` list (raw SDK output items appended
         verbatim, plus our own `function_call_output` dicts) that is re-sent whole on every turn,
         rather than `previous_response_id` — simpler to unit test (no server-side state to fake) and
@@ -229,7 +238,7 @@ class ModelRouter:
         self._check_contract(agent, messages)
         config = self.config_for(agent)
         backend = self._backend_for(config)
-        price = price_for(config.model, self._models_cfg.prices)
+        price = self._models_cfg.price_of(config.model)
         tool_specs = [t.spec for t in tools]
         handlers_by_name = {t.spec.name: t for t in tools}
 
@@ -241,6 +250,7 @@ class ModelRouter:
         tool_call_log: list[dict[str, Any]] = []
 
         turn = 0
+        answers_refused = 0  # answers given after the tools were closed that could not be read
         while True:
             turn += 1
             forced_final = turn > max_turns
@@ -274,7 +284,7 @@ class ModelRouter:
 
             usage = backend.usage_from_response(response)
             model_name = getattr(response, "model", config.model)
-            actual_usd = usd_for(usage, price)
+            actual_usd = charged_usd(usage, price)
             self._telemetry.record(
                 SpendRecord(
                     run_id=self._governor_run_id(),
@@ -287,6 +297,7 @@ class ModelRouter:
                     reasoning_tokens=usage.reasoning_tokens,
                     cache_write_tokens=usage.cache_write_tokens,
                     usd=actual_usd,
+                    usd_source="service" if usage.cost_usd is not None else "price",
                     price_snapshot=price,
                     latency_ms=latency_ms,
                     cache_key=cache_key,
@@ -294,13 +305,7 @@ class ModelRouter:
                 )
             )
             self._governor.charge(reservation_id, actual_usd=actual_usd, usage=usage, model=model_name)
-            total_usage = Usage(
-                input_tokens=total_usage.input_tokens + usage.input_tokens,
-                output_tokens=total_usage.output_tokens + usage.output_tokens,
-                cached_input_tokens=total_usage.cached_input_tokens + usage.cached_input_tokens,
-                cache_write_tokens=total_usage.cache_write_tokens + usage.cache_write_tokens,
-                reasoning_tokens=total_usage.reasoning_tokens + usage.reasoning_tokens,
-            )
+            total_usage = add_usage(total_usage, usage)
 
             output_items = list(getattr(response, "output", None) or [])
             input_items.extend(output_items)
@@ -313,12 +318,26 @@ class ModelRouter:
                 )
 
             if forced_final:
-                # tool_choice="none" means the model could not request another tool call; if it still
-                # didn't produce structured output there is nothing more this loop can do.
-                raise RuntimeError(
-                    f"agent {agent!r} did not return structured output after {max_turns} turns "
-                    "(final forced call with tool_choice='none' also failed to parse)"
+                # The tools are closed, so this turn could only be the answer, and it could not be read.
+                answers_refused += 1
+                why = last_note(output_items)
+                if answers_refused >= ANSWER_ATTEMPTS:
+                    raise NoAnswerError(
+                        f"agent {agent!r} did not return structured output after {max_turns} turns and "
+                        f"{answers_refused} answers with the tools closed. Last answer: {why or 'could not be read'}"
+                    )
+                # A tool asked for although the tools are closed still needs its reply: a call left
+                # without one makes the next request a conversation strict services refuse.
+                replied = {item.get("call_id") for item in output_items if isinstance(item, dict)}
+                input_items.extend(
+                    {"type": "function_call_output", "call_id": call.call_id, "output": _TOOLS_CLOSED}
+                    for call in function_calls
+                    if call.call_id not in replied
                 )
+                if not why:
+                    # This backend wrote nothing back: say it here, so the next try is not the same request.
+                    input_items.append({"role": "user", "content": _ANSWER_NOW})
+                continue
 
             if not function_calls:
                 # No tool calls and no parsed output yet (a turn that produced plain text, say) -

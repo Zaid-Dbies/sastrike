@@ -100,7 +100,6 @@ def model_choice(env_path: Path) -> dict:
     info = get_provider(settings.provider_name())
     raw = load_models_config(settings.sastrike_config_dir)
     models = settings.chosen_models(raw)
-    mine = settings.custom_prices()
     options = [
         {
             "name": p.name,
@@ -127,15 +126,22 @@ def model_choice(env_path: Path) -> dict:
         "auditor_model": (settings.sastrike_auditor_model or "").strip(),
         "models_in_use": sorted({e.model for e in models.agents.values()}),
         "model_problem": models.model_problem() or "",
+        # A model in use with no known price: a sentence saying what to do, else "". Blocks a scan.
+        "price_problem": "" if models.model_problem() else models.price_problem() or "",
+        # The same for a scan that skips the audit: the Auditor's model then needs no price.
+        "price_problem_without_audit": "" if models.model_problem() else models.price_problem(no_audit=True) or "",
         "price_note": models.price_note,
+        # When the service's own price list was read, as YYYY-MM-DD ("" when none is in use).
+        "prices_read": models.published_at.date().isoformat() if models.published_at else "",
         # The user's own prices, as they typed them (None: none saved).
         "price": _saved_price(settings.sastrike_price_input, settings.sastrike_price_output, settings.sastrike_price_cached_input),
         "auditor_price": _saved_price(
             settings.sastrike_auditor_price_input, settings.sastrike_auditor_price_output, settings.sastrike_auditor_price_cached_input
         ),
         # What a million tokens are counted at for every model in use, and where that figure is from:
-        # "yours" (typed in Setup), "list" (Sastrike's price list) or "rough" (no price known).
-        "prices_in_use": _prices_in_use(models, raw, mine),
+        # "yours" (typed in Setup), "published" (the service's own price list), "list" (Sastrike's
+        # price list) or "none" (no price known: the figures are null and a scan asks for them).
+        "prices_in_use": _prices_in_use(models),
         "auditor_model_locked": bool(os.environ.get(keystore.AUDITOR_MODEL_NAME, "").strip()),
         # set in the shell (or the container's environment): the web UI cannot change it
         "provider_locked": bool(os.environ.get(keystore.PROVIDER_NAME, "").strip()),
@@ -153,25 +159,21 @@ def _saved_price(price_in: Any, price_out: Any, cached: Any) -> dict | None:
     return {"input": price_number(price_in), "output": price_number(price_out), "cached_input": price_number(cached)}
 
 
-def _prices_in_use(models: Any, raw: Any, mine: dict) -> list[dict]:
-    from sastrike.router.pricing import UnknownModelPrice, price_for
+def _prices_in_use(models: Any) -> list[dict]:
+    from sastrike.router.pricing import UnknownModelPrice
     from sastrike.router.providers import MODEL_NOT_SET
 
     rows: list[dict] = []
     for model in sorted({e.model for e in models.agents.values()} - {MODEL_NOT_SET}):
         try:
-            price = price_for(model, models.prices)
+            price = models.price_of(model)
         except UnknownModelPrice:
+            rows.append({"model": model, "input": None, "output": None, "cached_input": None, "source": "none"})
             continue
-        if model in mine:
-            source = "yours"
-        else:
-            try:
-                price_for(model, raw.prices)
-                source = "list"
-            except UnknownModelPrice:
-                source = "rough"
-        rows.append({"model": model, "input": price.input, "output": price.output, "cached_input": price.cached_input, "source": source})
+        rows.append({
+            "model": model, "input": price.input, "output": price.output, "cached_input": price.cached_input,
+            "source": models.price_source(model),
+        })
     return rows
 
 
@@ -190,8 +192,8 @@ def setup_state(cfg: Any, env_path: Path | None = None) -> dict:
         "engines": engines,
         "php": php,
         "docker": docker_state(),
-        # Missing engines lower coverage but do not block a scan; a missing key or model does.
-        "ready": key != "missing" and not choice["model_problem"],
+        # Missing engines lower coverage but do not block a scan; a missing key, model or price does.
+        "ready": key != "missing" and not choice["model_problem"] and not choice["price_problem"],
     }
 
 
@@ -213,6 +215,8 @@ async def ping_model() -> dict:
         return {"ok": False, "detail": "No API key is set."}
     if models_cfg.model_problem():
         return {"ok": False, "detail": models_cfg.model_problem()}
+    if models_cfg.price_problem():
+        return {"ok": False, "detail": models_cfg.price_problem()}
     router, _telemetry = _throwaway_router(cfg, models_cfg, settings, label="ping")
     try:
         await router.complete(
