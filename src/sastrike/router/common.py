@@ -269,6 +269,36 @@ def _rate_limit_wait_s(exc: BaseException, refusals: int) -> float:
     return min(RATE_LIMIT_MAX_WAIT_S, max(1.0, stated)) + random.uniform(0, 1.0)
 
 
+def refuses_temperature(exc: Exception) -> bool:
+    """Whether a "bad request" answer is the model refusing the `temperature` setting. The maker
+    names the setting in `param`; a reseller in between passes the maker's message on as text."""
+    return getattr(exc, "param", None) == "temperature" or "temperature" in str(exc).lower()
+
+
+async def send_dropping_temperature(
+    send: Callable[[dict[str, Any]], Awaitable[Any]],
+    kwargs: dict[str, Any],
+    *,
+    refusing: set[str],
+    bad_request: type[Exception],
+    name: str,
+) -> Any:
+    """Send a request; when the model refuses the `temperature` setting, send it once more without.
+
+    Some models (reasoning models, mainly) do not take the setting. The ones we know of are listed
+    in `models.yaml` and never get it; this is for a model on no list. The model is added to
+    `refusing`, which the caller keeps, so the rest of a scan does not pay for the refusal again."""
+    try:
+        return await send(kwargs)
+    except bad_request as exc:
+        if "temperature" not in kwargs or not refuses_temperature(exc):
+            raise
+        model = str(kwargs.get("model", ""))
+        logger.info(f"{name}.temperature_not_accepted", model=model)
+        refusing.add(model)
+        return await send({k: v for k, v in kwargs.items() if k != "temperature"})
+
+
 async def with_retries(
     fn: Callable[[], Awaitable[Any]],
     *,

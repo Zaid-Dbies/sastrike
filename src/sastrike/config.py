@@ -374,7 +374,11 @@ class ModelsConfig(BaseModel):
         return any(model.startswith(p) for p in self.reasoning_model_prefixes)
 
     def supports_temperature(self, model: str) -> bool:
-        return not any(model.startswith(p) for p in self.temperature_unsupported_prefixes)
+        """False for a model known to refuse the `temperature` setting. The list is matched against
+        the name as written and against the name without its vendor ("openai/gpt-5.5", as a
+        reseller such as OpenRouter writes it, is the same model as "gpt-5.5")."""
+        names = (model, model.rsplit("/", 1)[-1])
+        return not any(name.startswith(p) for name in names for p in self.temperature_unsupported_prefixes)
 
 
 class TargetOverride(BaseModel):

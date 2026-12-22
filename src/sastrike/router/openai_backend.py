@@ -27,6 +27,7 @@ from openai import (
     APIStatusError,
     APITimeoutError,
     AsyncOpenAI,
+    BadRequestError,
     RateLimitError,
 )
 from pydantic import BaseModel
@@ -39,7 +40,7 @@ from sastrike.router.base import (
     ToolSpec,
     Usage,
 )
-from sastrike.router.common import RateLimitGate, with_retries
+from sastrike.router.common import RateLimitGate, send_dropping_temperature, with_retries
 
 T = TypeVar("T", bound=BaseModel)
 
@@ -76,6 +77,8 @@ class OpenAIBackend:
         self._models_cfg = models_cfg
         self._max_retries = max_retries
         self._gate = RateLimitGate()
+        # Models that turned out to refuse `temperature`: it is not sent to them again.
+        self._no_temperature: set[str] = set()
         # max_retries=0: retries happen in one place (_with_retries). The SDK's own default of two
         # more tries per call would multiply with ours.
         self._client = AsyncOpenAI(api_key=api_key, base_url=base_url, timeout=timeout, max_retries=0)
@@ -97,10 +100,7 @@ class OpenAIBackend:
         if cache_key:
             kwargs["prompt_cache_key"] = cache_key
 
-        async def _call() -> Any:
-            return await self._client.responses.parse(**kwargs)
-
-        response = await self._with_retries(_call)
+        response = await self._send(kwargs)
 
         return CompletionResult(
             parsed=response.output_parsed,
@@ -137,10 +137,7 @@ class OpenAIBackend:
         if cache_key:
             kwargs["prompt_cache_key"] = cache_key
 
-        async def _call() -> Any:
-            return await self._client.responses.parse(**kwargs)
-
-        return await self._with_retries(_call)
+        return await self._send(kwargs)
 
     @staticmethod
     def usage_from_response(response: Any) -> Usage:
@@ -174,7 +171,11 @@ class OpenAIBackend:
             "text_format": response_model,
             "max_output_tokens": config.max_output_tokens,
         }
-        if self._models_cfg.supports_temperature(config.model) and config.temperature is not None:
+        if (
+            config.temperature is not None
+            and self._models_cfg.supports_temperature(config.model)
+            and config.model not in self._no_temperature
+        ):
             kwargs["temperature"] = config.temperature
         if self._models_cfg.is_reasoning(config.model) and config.reasoning_effort:
             kwargs["reasoning"] = {"effort": config.reasoning_effort}
@@ -214,6 +215,17 @@ class OpenAIBackend:
         }
 
     # -- retries ---------------------------------------------------------------------------------
+
+    async def _send(self, kwargs: dict[str, Any]) -> Any:
+        async def _once(request: dict[str, Any]) -> Any:
+            async def _call() -> Any:
+                return await self._client.responses.parse(**request)
+
+            return await self._with_retries(_call)
+
+        return await send_dropping_temperature(
+            _once, kwargs, refusing=self._no_temperature, bad_request=BadRequestError, name="openai_backend"
+        )
 
     async def _with_retries(self, fn: Any) -> Any:
         return await with_retries(

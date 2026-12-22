@@ -13,7 +13,14 @@ from __future__ import annotations
 import math
 from typing import Any, TypeVar
 
-from openai import APIConnectionError, APIStatusError, APITimeoutError, AsyncOpenAI, RateLimitError
+from openai import (
+    APIConnectionError,
+    APIStatusError,
+    APITimeoutError,
+    AsyncOpenAI,
+    BadRequestError,
+    RateLimitError,
+)
 from pydantic import BaseModel
 
 from sastrike.config import ModelsConfig
@@ -33,6 +40,7 @@ from sastrike.router.common import (
     last_note,
     parse_answer,
     portable_schema,
+    send_dropping_temperature,
     tool_arguments_json,
     with_retries,
 )
@@ -77,6 +85,8 @@ class ChatBackend:
         self._models_cfg = models_cfg
         self._max_retries = max_retries
         self._gate = RateLimitGate()
+        # Models that turned out to refuse `temperature`: it is not sent to them again.
+        self._no_temperature: set[str] = set()
         self._client = AsyncOpenAI(api_key=api_key, base_url=base_url, timeout=timeout, max_retries=0)
 
     async def complete(
@@ -118,11 +128,16 @@ class ChatBackend:
         `submit_result` is offered and the model is told to call it."""
         del cache_key
         kwargs = self._build_kwargs(config, input_items, response_model, tools, final=tool_choice == "none")
+        response = await send_dropping_temperature(
+            self._send, kwargs, refusing=self._no_temperature, bad_request=BadRequestError, name="chat_backend"
+        )
+        return self._read(response, config, response_model)
 
+    async def _send(self, kwargs: dict[str, Any]) -> Any:
         async def _call() -> Any:
             return await self._client.chat.completions.create(**kwargs)
 
-        response = await with_retries(
+        return await with_retries(
             _call,
             timeout_error=APITimeoutError,
             retryable=(RateLimitError, APIConnectionError),
@@ -131,7 +146,6 @@ class ChatBackend:
             gate=self._gate,
             name="chat_backend",
         )
-        return self._read(response, config, response_model)
 
     async def list_models(self) -> list[str]:
         return [m.id async for m in self._client.models.list()]
@@ -170,7 +184,11 @@ class ChatBackend:
             "tool_choice": {"type": "function", "function": {"name": SUBMIT_TOOL}} if final else "auto",
             "max_tokens": max(config.max_output_tokens, THINKING_MIN_OUTPUT_TOKENS) if self.name in _THINKING_PROVIDERS else config.max_output_tokens,
         }
-        if config.temperature is not None:
+        if (
+            config.temperature is not None
+            and self._models_cfg.supports_temperature(config.model)
+            and config.model not in self._no_temperature
+        ):
             kwargs["temperature"] = config.temperature
         if config.reasoning_effort and self.name in _REASONING_EFFORT_PROVIDERS:
             kwargs["reasoning_effort"] = config.reasoning_effort
