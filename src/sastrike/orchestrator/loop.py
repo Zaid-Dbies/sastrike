@@ -292,6 +292,8 @@ async def _step_estimate(run: Run, aset):
         calibration,
         run_id=run.run_id,
         tokens_override=tokens_override,
+        # Not counted at all, so a scan that skips the audit needs no price for the Auditor's model.
+        leave_out=frozenset({"auditor"}) if manifest.no_audit else frozenset(),
     )
     if manifest.no_audit:
         cost_estimate = _without_auditor(cost_estimate)

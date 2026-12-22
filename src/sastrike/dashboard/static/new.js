@@ -1,5 +1,5 @@
 // New scan: give Sastrike the code (a zip, or a folder on this computer) and choose a spending limit.
-// This step is free: nothing is sent and nothing is charged.
+// This step is free: no code is sent and nothing is charged.
 
 import * as api from "/static/api.js";
 import { errorBox, explain, h, replace } from "/static/dom.js";
@@ -199,6 +199,7 @@ export function mount(root) {
       replace(
         readiness,
         item(state.key !== "missing", state.key !== "missing" ? "API key saved" : "No API key yet"),
+        state.price_problem ? item(false, "A model has no price yet") : null,
         item(ok === engines.length, `${ok} of ${engines.length} engines ready`),
         item(state.docker.ok, state.docker.ok ? "Docker running" : "Docker off (needed for PHP)"),
         state.php && !state.php.ok && state.docker.ok ? item(false, "PHP tools not installed") : null,
@@ -216,7 +217,7 @@ export function mount(root) {
     root,
     h("p", { class: "eyebrow", text: "Step 1 of 3 · free" }),
     h("h2", { text: "New scan" }),
-    h("p", { class: "sub", text: "Choose the code and a spending limit. Nothing is sent anywhere and nothing is charged at this step." }),
+    h("p", { class: "sub", text: "Choose the code and a spending limit. Your code is not sent anywhere and nothing is charged at this step." }),
     readiness,
     h(
       "div",

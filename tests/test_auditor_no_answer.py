@@ -73,6 +73,25 @@ async def test_two_unreadable_last_answers_end_the_unit_and_say_why(monkeypatch,
     assert "note" in str(caught.value)  # the reason is no longer thrown away
 
 
+async def test_a_tool_call_on_the_closing_turn_gets_a_reply_before_the_next_try(monkeypatch, tmp_path: Path) -> None:
+    """A model that asks for a tool although the tools are closed must not leave a call without a
+    reply in the conversation: strict services refuse the next request for that."""
+    run, create = _loop(monkeypatch, tmp_path, [
+        _chat_reply(calls=[_call("read_file", '{"path": "a.py"}', "c1")]),
+        _chat_reply(calls=[_call("read_file", '{"path": "b.py"}', "c2")]),  # the closing turn
+        _chat_reply(calls=[_call(SUBMIT_TOOL, GOOD, "c3")]),
+    ])
+
+    assert (await run()).parsed.ok is True
+
+    sent = create.await_args_list[2].kwargs["messages"]
+    asked = {c["id"] for m in sent if m.get("role") == "assistant" for c in m.get("tool_calls") or []}
+    answered = {m["tool_call_id"] for m in sent if m.get("role") == "tool"}
+    assert "c2" in asked and asked <= answered
+    closed = next(m for m in sent if m.get("role") == "tool" and m["tool_call_id"] == "c2")
+    assert "closed" in closed["content"]
+
+
 # ------------------------------------------------------------------------------------ the Auditor
 
 
@@ -135,7 +154,9 @@ async def test_one_unreadable_answer_does_not_fail_the_scan(tmp_path: Path, monk
     assert any("could not give a verdict for 1" in m for m in run.bus.messages)
 
 
-async def test_a_group_with_no_verdict_is_tried_again_when_the_scan_is_resumed(tmp_path: Path, monkeypatch) -> None:
+async def test_once_the_audit_is_over_a_group_with_no_verdict_is_not_asked_about_again(tmp_path: Path, monkeypatch) -> None:
+    """Asking again after the person has approved the findings would confirm a finding that nobody
+    is shown and no report lists. Once the audit has finished, no verdict is the group's result."""
     run = _audit_run(tmp_path, monkeypatch)
     _fake_auditor(monkeypatch, unreadable={"f2"}, error=NoAnswerError("no answer"))
     await auditor_runner.run_auditor(run, db=None, aset=None)
@@ -143,7 +164,31 @@ async def test_a_group_with_no_verdict_is_tried_again_when_the_scan_is_resumed(t
     later = _fake_auditor(monkeypatch, unreadable=set(), error=NoAnswerError("unused"))
     result = _by_id(await auditor_runner.run_auditor(_Run(run.run_dir), db=None, aset=None))
 
-    assert later == [["f2"]]  # only the group that was left open, and nothing is audited twice
+    assert later == []  # no paid call on resume
+    assert result["f2"].status == FindingStatus.UNVERIFIED  # still listed for the person to judge
+    assert not any("asks again" in m for m in run.bus.messages)
+
+
+async def test_a_group_with_no_verdict_is_asked_about_again_when_the_audit_was_cut_short(tmp_path: Path, monkeypatch) -> None:
+    run = _audit_run(tmp_path, monkeypatch)
+    paused = BudgetPaused(spent_usd=1.0, reserved_usd=0.0, budget_usd=1.0, requested_usd=0.1, agent="auditor", phase="audit")
+
+    async def no_answer_then_the_limit(self, clusters, db, redacted_root, *, tools=None, cache_key=None) -> AuditResult:
+        ids = [c.canonical.id for c in clusters]
+        if "f2" in ids:
+            raise NoAnswerError("no answer")
+        if ids == ["f3"]:
+            raise paused
+        return AuditResult(verdicts=[_verdict(c, "true_positive") for c in clusters])
+
+    monkeypatch.setattr(AuditorAgent, "audit", no_answer_then_the_limit)
+    with pytest.raises(BudgetPaused):
+        await auditor_runner.run_auditor(run, db=None, aset=None)
+
+    later = _fake_auditor(monkeypatch, unreadable=set(), error=NoAnswerError("unused"))
+    result = _by_id(await auditor_runner.run_auditor(_Run(run.run_dir), db=None, aset=None))
+
+    assert later == [["f2", "f3"]]  # the audit had not finished: both open groups, nothing twice
     assert result["f2"].status == FindingStatus.VALIDATED
 
 

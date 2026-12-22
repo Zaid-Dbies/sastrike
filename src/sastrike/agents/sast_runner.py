@@ -52,10 +52,10 @@ def _reserve_for_slice(run: Any, est_tokens: int) -> None:
     inside router.complete_with_tools(); this is purely a cheap feasibility probe, so the reservation
     is released right back."""
     from sastrike.router.base import Usage
-    from sastrike.router.pricing import price_for, usd_for
+    from sastrike.router.pricing import usd_for
 
     config = run.router.config_for("sast")
-    price = price_for(config.model, run.models_cfg.prices)
+    price = run.models_cfg.price_of(config.model)
     est_usd = usd_for(Usage(input_tokens=est_tokens, output_tokens=config.max_output_tokens), price)
     reservation_id = run.governor.reserve(agent="sast", phase="ai-sast", est_usd=est_usd)
     run.governor.release(reservation_id)

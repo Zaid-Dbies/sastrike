@@ -37,15 +37,20 @@ export function replace(node, ...children) {
   return node;
 }
 
-// An amount under one cent keeps the digits that say how much it is: a scan on a cheap model can
-// cost a fraction of a cent, and "$0.00" would read as "free".
+// An amount that is more than nothing never reads as nothing: a scan on a cheap model can cost a
+// fraction of a cent, and "$0.00" (or "$0.0000") would read as "free". Under one cent it keeps four
+// decimals, and under the last of those it says so.
 export function money(value, digits = 2) {
   const n = Number(value);
   if (!Number.isFinite(n)) return "$–";
-  const size = Math.abs(n);
-  if (digits === 2 && size > 0 && size < 0.00005) return "under $0.0001";
-  if (digits === 2 && size > 0 && size < 0.01) return `$${n.toFixed(4)}`;
-  return `$${n.toFixed(digits)}`;
+  if (n > 0) {
+    const finest = Math.max(digits, 4);
+    if (Number(n.toFixed(finest)) === 0) return `under $${(10 ** -finest).toFixed(finest)}`;
+    // 0.00996 and up rounds to a whole cent, so it is shown as one.
+    if (digits === 2 && Number(n.toFixed(4)) < 0.01) return `$${n.toFixed(4)}`;
+  }
+  const shown = n.toFixed(digits);
+  return `$${Number(shown) === 0 ? (0).toFixed(digits) : shown}`; // never "$-0.00"
 }
 
 export function when(iso) {

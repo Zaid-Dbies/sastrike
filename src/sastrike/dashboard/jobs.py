@@ -96,7 +96,8 @@ class ScanManager:
         no_audit: bool,
     ) -> str:
         """Create a run for `target_path` and do the free part: work out what would be analysed and what
-        it would cost. Nothing is sent anywhere. Returns the run id."""
+        it would cost. No code is sent anywhere; the server reads the public price list of a service
+        that publishes one (OpenRouter) just before. Returns the run id."""
         from sastrike.config import load_targets_config
         from sastrike.orchestrator.modes import resolve_budget, resolve_scan_mode
         from sastrike.target.baseline import load_baseline

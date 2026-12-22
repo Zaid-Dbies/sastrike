@@ -332,6 +332,10 @@ could send your code anywhere. The model must support tool calling. Give its pri
 for a model that runs on your own computer, set `SASTRIKE_PRICE_INPUT=0` and
 `SASTRIKE_PRICE_OUTPUT=0`.
 
+**Where `.env` is.** From source it is the `.env` file in the Sastrike folder. With Docker the
+container does not read that file: it keeps its own in the data volume, and the Setup page writes
+it. Use the Setup page there for the provider, the key, the model and the prices.
+
 **What is tested.** OpenAI has been used for real scans. The Claude, Gemini and other connectors are
 covered by automated tests that fake the provider's replies. No scan has been run against those
 services yet, so treat them as new and check the key on the Setup page first.
@@ -341,9 +345,10 @@ services yet, so treat them as new and check the key on the Setup page first.
 - `runs/<run_id>/`: everything about one scan, including findings, the report and the event log.
 - `kb/`: your approve and reject decisions.
 - `targets/`: uploaded projects.
+- `prices/`: the last price list read from OpenRouter.
 - `~/.sastrike/`: the web UI account, and the downloaded Opengrep binary and rules.
 
-The first three are ignored by git.
+The first four are ignored by git.
 
 With Docker, all of these live together in the data volume. Outside Docker, setting
 `SASTRIKE_DATA_DIR` to a folder does the same.

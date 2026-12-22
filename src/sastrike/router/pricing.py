@@ -3,6 +3,8 @@ against `config/models.yaml`'s `prices` table."""
 
 from __future__ import annotations
 
+from collections.abc import Collection
+
 from sastrike.config import PriceEntry
 from sastrike.router.base import Usage
 
@@ -11,25 +13,37 @@ class UnknownModelPrice(Exception):
     """No price entry (exact or prefix) matches the given model id."""
 
 
-def missing_price_message(models: list[str]) -> str:
+MAIN_PRICE_SETTINGS = ("SASTRIKE_PRICE_INPUT", "SASTRIKE_PRICE_OUTPUT")
+AUDITOR_PRICE_SETTINGS = ("SASTRIKE_AUDITOR_PRICE_INPUT", "SASTRIKE_AUDITOR_PRICE_OUTPUT")
+
+
+def missing_price_message(models: list[str], settings: tuple[str, ...] = MAIN_PRICE_SETTINGS) -> str:
     """What to tell the user when `models` have no price. Sastrike never fills one in: a made-up
-    price turned a scan that cost cents into an estimate of sixty dollars."""
+    price turned a scan that cost cents into an estimate of sixty dollars. `settings` are the names
+    to set where there is no web UI: the Auditor's model has its own."""
     names = ", ".join(models)
     return (
         f"Sastrike has no price for {names}. Type what your service charges for a million tokens in "
-        "Setup (or set SASTRIKE_PRICE_INPUT and SASTRIKE_PRICE_OUTPUT). A scan needs it to show the "
-        "real cost and to keep your spending limit."
+        f"Setup (without the web UI: set {' and '.join(settings)} in the .env file Sastrike reads). "
+        "A scan needs it to show the real cost and to keep your spending limit."
     )
 
 
-def price_for(model: str, prices: dict[str, PriceEntry]) -> PriceEntry:
-    """Exact match first, then the longest key that `model` starts with. Raises UnknownModelPrice."""
+def price_for(model: str, prices: dict[str, PriceEntry], *, exact_only: Collection[str] = ()) -> PriceEntry:
+    """Exact match first, then the longest key that `model` starts with. Raises UnknownModelPrice.
+
+    `exact_only` are the keys whose price was given for one model by name (typed by the user, or
+    published by the service). Such a price is that model's alone: "vendor/model:fast" is another
+    product than "vendor/model" and may cost something else, so it does not borrow the price.
+    `ModelsConfig.price_of` passes them; use that for a model of the configuration in use."""
     exact = prices.get(model)
     if exact is not None:
         return exact
     best: PriceEntry | None = None
     best_len = -1
     for key, entry in prices.items():
+        if key in exact_only:
+            continue
         if model.startswith(key) and len(key) > best_len:
             best = entry
             best_len = len(key)

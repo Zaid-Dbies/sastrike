@@ -18,7 +18,7 @@ from sastrike.config import ModelsConfig, PriceEntry
 from sastrike.contracts import AnalysisSet
 from sastrike.governor.calibration import CalibrationFactors
 from sastrike.router.base import Usage
-from sastrike.router.pricing import price_for, usd_for
+from sastrike.router.pricing import usd_for
 
 
 class AgentEstimate(BaseModel):
@@ -100,6 +100,7 @@ def estimate(
     sweep_tokens: int | None = None,
     expected_findings: int = 20,
     cache_hit_fraction: float = 0.71,
+    leave_out: frozenset[str] = frozenset(),
 ) -> CostEstimate:
     """`tokens_override`, when given, replaces `aset.included_tokens` as the token driver for every
     pass — this is how an INCREMENTAL run feeds the estimator `aset.changed_tokens` instead of the
@@ -143,8 +144,9 @@ def estimate(
 
     for agent, agent_pass in passes.items():
         agent_model_cfg = models_cfg.agents.get(agent)
-        if agent_model_cfg is None or agent in NOT_PART_OF_A_SCAN:
-            # No route configured for this pass, or a step no scan runs -> nothing to estimate.
+        if agent_model_cfg is None or agent in NOT_PART_OF_A_SCAN or agent in leave_out:
+            # No route configured for this pass, a step no scan runs, or one this scan skips
+            # (`leave_out`): nothing to estimate, and its model needs no price.
             continue
         model = agent_model_cfg.model
 
@@ -168,7 +170,7 @@ def estimate(
                 sast_input_tokens = input_tokens
         output_tokens = math.ceil(input_tokens * agent_pass.output_ratio)
 
-        price = price_for(model, models_cfg.prices)
+        price = models_cfg.price_of(model)
         priced.setdefault(model, price)
         # Prompt caching: in a tool-calling loop the conversation is re-sent every turn and the provider
         # serves most of it from cache at ~1/10th the input price. Measured 71% on a full run of a
@@ -266,7 +268,7 @@ def estimate_live_verify(
     model = agent_model_cfg.model
     input_tokens = math.ceil(n_findings * tokens_per_finding * agent_pass.input_multiplier)
     output_tokens = math.ceil(input_tokens * agent_pass.output_ratio)
-    price = price_for(model, models_cfg.prices)
+    price = models_cfg.price_of(model)
     base_usd = usd_for(Usage(input_tokens=input_tokens, output_tokens=output_tokens), price)
 
     factor = calibration[agent]

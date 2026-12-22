@@ -47,6 +47,11 @@ export function mount(root, { runId, data, onStarted }) {
   // the total. Estimates saved before that figure existed only have the uncorrected one.
   const rows = ((estimate && estimate.per_agent) || []).map((a) => ({ ...a, usd: a.expected_usd ?? a.usd, skipped: noAudit && a.agent === "auditor" }));
   const biggest = Math.max(1e-9, ...rows.filter((a) => !a.skipped).map((a) => Number(a.usd) || 0));
+  // An estimate made before prices had to be real has no expected figure per step, and its total
+  // carries the safety margin of that time: say so instead of claiming that nothing is added.
+  const fromBefore = rows.length > 0 && rows.every((a) => a.expected_usd == null);
+  const counted = rows.filter((a) => !a.skipped).reduce((sum, a) => sum + (Number(a.usd) || 0), 0);
+  const oldMargin = fromBefore && hasTotal ? total - counted : 0;
   // What the figure rests on: each model's price and where it is from, and what the token counts are.
   const basis = (estimate && estimate.basis) || [];
 
@@ -208,7 +213,10 @@ export function mount(root, { runId, data, onStarted }) {
           basis.length
             ? h("div", { class: "cost-basis" }, h("strong", { text: "What this figure rests on" }), h("ul", {}, basis.map((text) => h("li", { class: "muted", text }))))
             : null,
-          h("p", { class: "muted", text: "Nothing is added on top of the calculation. It is an estimate, not a quote: the scan pauses if it reaches your spending limit, and you can raise the limit and resume." }),
+          oldMargin > 0.00005
+            ? h("div", { class: "cost-row" }, h("div", { class: "cost-name" }, h("strong", { text: "Safety margin" }), h("span", { class: "muted", text: "This estimate was made by an earlier version of Sastrike, which added a margin on top of the steps." })), h("div", {}), h("div", { class: "cost-amount" }, h("strong", { text: `+${money(oldMargin)}` })))
+            : null,
+          h("p", { class: "muted", text: `${fromBefore ? "" : "Nothing is added on top of the calculation. "}It is an estimate, not a quote: the scan pauses if it reaches your spending limit, and you can raise the limit and resume.` }),
         ),
         // scope
         h(

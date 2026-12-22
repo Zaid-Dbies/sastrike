@@ -98,6 +98,18 @@ def last_note(output: list[Any]) -> str:
     return ""
 
 
+def _cost_of_both(a: Usage, b: Usage) -> float | None:
+    """The reported cost of two usages together. When one of them used tokens and has no reported
+    cost, the two have none: counting its share as nothing would show a call as cheaper than it
+    was, so the caller counts the tokens at the price instead."""
+    if a.cost_usd is not None and b.cost_usd is not None:
+        return a.cost_usd + b.cost_usd
+    for known, silent in ((a, b), (b, a)):
+        if known.cost_usd is not None and not (silent.input_tokens or silent.output_tokens):
+            return known.cost_usd
+    return None
+
+
 def add_usage(a: Usage, b: Usage) -> Usage:
     return Usage(
         input_tokens=a.input_tokens + b.input_tokens,
@@ -105,7 +117,7 @@ def add_usage(a: Usage, b: Usage) -> Usage:
         cached_input_tokens=a.cached_input_tokens + b.cached_input_tokens,
         reasoning_tokens=a.reasoning_tokens + b.reasoning_tokens,
         cache_write_tokens=a.cache_write_tokens + b.cache_write_tokens,
-        cost_usd=None if a.cost_usd is None and b.cost_usd is None else (a.cost_usd or 0.0) + (b.cost_usd or 0.0),
+        cost_usd=_cost_of_both(a, b),
     )
 
 

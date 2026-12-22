@@ -145,7 +145,17 @@ def scan(
     )
 
 
-async def _config_for_a_scan(*, estimating: bool) -> tuple[Any, Any, Any]:
+def _run_skips_the_audit(run_id: str) -> bool:
+    """Whether the saved run `run_id` was started with --no-audit (False when it cannot be read)."""
+    cfg, _, _ = load_config()
+    try:
+        manifest = json.loads((cfg.runs_path() / run_id / "manifest.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(manifest, dict) and manifest.get("no_audit") is True
+
+
+async def _config_for_a_scan(*, estimating: bool, no_audit: bool = False) -> tuple[Any, Any, Any]:
     """The configuration for a scan. A service that publishes its prices (OpenRouter) has its list
     read first, so a model the user named is counted at its real price: every time when the scan is
     about to be estimated, else at most once a day. Exits with the reason when a model in use still
@@ -156,7 +166,8 @@ async def _config_for_a_scan(*, estimating: bool) -> tuple[Any, Any, Any]:
     if settings.provider_name() in published_prices.FEEDS:
         await published_prices.refresh(settings.provider_name(), force=estimating)
         cfg, models_cfg, settings = load_config()
-    problem = None if models_cfg.model_problem() else models_cfg.price_problem()
+    # A scan that skips the audit does not use the Auditor's model, so it needs no price for it.
+    problem = None if models_cfg.model_problem() else models_cfg.price_problem(no_audit=no_audit)
     if problem:
         console.print(f"[red]error:[/red] {rich_escape(problem)}")
         raise typer.Exit(code=1)
@@ -204,7 +215,7 @@ async def _scan(
     from sastrike.target.baseline import load_baseline
     from sastrike.target.loader import TargetError, load_target
 
-    cfg, models_cfg, settings = await _config_for_a_scan(estimating=True)
+    cfg, models_cfg, settings = await _config_for_a_scan(estimating=True, no_audit=no_audit)
     if max_parallel is not None:
         cfg.swarm_max_parallel = max_parallel
     configure_logging(None)
@@ -286,7 +297,8 @@ async def _resume(
     from sastrike.orchestrator.loop import execute
     from sastrike.orchestrator.run import Run
 
-    cfg, models_cfg, settings = await _config_for_a_scan(estimating=False)  # the estimate is already saved
+    # The estimate is already saved, so the price list is not read again for it.
+    cfg, models_cfg, settings = await _config_for_a_scan(estimating=False, no_audit=_run_skips_the_audit(run_id))
     try:
         run = Run.load(run_id, cfg, models_cfg, settings)
     except FileNotFoundError as exc:
@@ -497,8 +509,16 @@ def _print_summary(run, manifest) -> None:
         est_table.add_column("Output tok")
         est_table.add_column("USD")
         for a in est["per_agent"]:
-            est_table.add_row(a["agent"], a["model"], str(a["input_tokens"]), str(a["output_tokens"]), f"${a['usd']:.4f}")
+            # The expected cost, already corrected by finished scans, so the rows add up to the total.
+            # An estimate saved before that figure existed only has the uncorrected one.
+            expected = a.get("expected_usd")
+            est_table.add_row(
+                a["agent"], a["model"], str(a["input_tokens"]), str(a["output_tokens"]),
+                f"${a['usd'] if expected is None else expected:.4f}",
+            )
         console.print(est_table)
+        for line in est.get("basis") or []:
+            console.print(f"[dim]- {rich_escape(str(line))}[/dim]")
         within = "within budget" if est["within_budget"] else "[red]OVER BUDGET[/red]"
         console.print(f"Estimated total: ${est['total_usd']:.4f} / budget ${est['budget_usd']:.2f} ({within})")
         n_slices = est.get("slices", 0)

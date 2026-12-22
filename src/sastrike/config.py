@@ -236,6 +236,8 @@ class ModelsConfig(BaseModel):
     price_sources: dict[str, str] = Field(default_factory=dict)
     # When the service's price list was read (None: no published price is in use).
     published_at: datetime | None = None
+    # Why the service's own price list could not be read, when it could not ("" otherwise).
+    price_list_problem: str = ""
     # Set by `for_provider`: the same sentence as `price_problem()`, or "".
     price_note: str = ""
     reasoning_model_prefixes: list[str] = Field(default_factory=list)
@@ -251,6 +253,7 @@ class ModelsConfig(BaseModel):
         prices: dict[str, PriceEntry] | None = None,
         published: dict[str, PriceEntry] | None = None,
         published_at: datetime | None = None,
+        published_problem: str = "",
     ) -> ModelsConfig:
         """This config with every agent pointed at `provider`. `model`, when given, is used for every
         agent; otherwise each agent gets the provider's model for its tier. A provider with no model
@@ -263,7 +266,9 @@ class ModelsConfig(BaseModel):
         the list in models.yaml: the same model can cost something else through another service.
 
         A model with no price from any of the three gets none. Nothing is made up for it:
-        `price_problem()` says what is missing, and no scan is estimated or started until it is given."""
+        `price_problem()` says what is missing, and no scan is estimated or started until it is given.
+        `published_problem` is why the service's list could not be read, when it could not: a model
+        may be missing a price only for that reason, and the message has to say so."""
         from sastrike.router.providers import DEFAULT_PROVIDER, MODEL_NOT_SET, get_provider
 
         name = get_provider(provider).name
@@ -298,31 +303,59 @@ class ModelsConfig(BaseModel):
                 "prices": table,
                 "price_sources": sources,
                 "published_at": published_at if used_published else None,
+                "price_list_problem": published_problem,
             }
         )
         return chosen_cfg.model_copy(update={"price_note": chosen_cfg.price_problem() or ""})
 
-    def unpriced_models(self) -> list[str]:
+    def unpriced_models(self, *, no_audit: bool = False) -> list[str]:
         """The models in use that have no price: not typed by the user, not published by the
-        service, and not in the list."""
-        from sastrike.router.pricing import UnknownModelPrice, price_for
+        service, and not in the list. `no_audit`: for a scan that skips the Auditor, whose model is
+        then not in use."""
+        from sastrike.router.pricing import UnknownModelPrice
         from sastrike.router.providers import MODEL_NOT_SET
 
+        in_use = {e.model for agent, e in self.agents.items() if not (no_audit and agent == AUDITOR_AGENT)}
         missing: list[str] = []
-        for model in sorted({e.model for e in self.agents.values()} - {MODEL_NOT_SET}):
+        for model in sorted(in_use - {MODEL_NOT_SET}):
             try:
-                price_for(model, self.prices)
+                self.price_of(model)
             except UnknownModelPrice:
                 missing.append(model)
         return missing
 
-    def price_problem(self) -> str | None:
-        """Why no real cost can be shown with this config, as a sentence; None when every model in
-        use has a price."""
-        from sastrike.router.pricing import missing_price_message
+    def price_of(self, model: str) -> PriceEntry:
+        """The price of `model`; raises UnknownModelPrice when it has none. A price given for one
+        model by name (typed by the user, or published by the service: the keys of `price_sources`)
+        is that model's alone. A price of the list in models.yaml also covers the names that start
+        with its key ("gpt-5.5" prices "gpt-5.5-2026-01-01")."""
+        from sastrike.router.pricing import price_for
 
-        missing = self.unpriced_models()
-        return missing_price_message(missing) if missing else None
+        return price_for(model, self.prices, exact_only=self.price_sources)
+
+    def price_problem(self, *, no_audit: bool = False) -> str | None:
+        """Why no real cost can be shown with this config, as a sentence; None when every model in
+        use has a price. `no_audit` as in `unpriced_models`."""
+        from sastrike.router.pricing import (
+            AUDITOR_PRICE_SETTINGS,
+            MAIN_PRICE_SETTINGS,
+            missing_price_message,
+        )
+
+        missing = self.unpriced_models(no_audit=no_audit)
+        if not missing:
+            return None
+        # Which settings hold the missing price: the Auditor's model, when it is a model of its own,
+        # has its own. Naming the main ones for it would have the user replace a price that is right.
+        others = {e.model for agent, e in self.agents.items() if agent != AUDITOR_AGENT}
+        auditor = self.agents.get(AUDITOR_AGENT)
+        settings: tuple[str, ...] = ()
+        if any(model in others for model in missing):
+            settings += MAIN_PRICE_SETTINGS
+        if auditor is not None and auditor.model in missing and auditor.model not in others:
+            settings += AUDITOR_PRICE_SETTINGS
+        message = missing_price_message(missing, settings or MAIN_PRICE_SETTINGS)
+        return f"{self.price_list_problem} {message}" if self.price_list_problem else message
 
     def price_source(self, model: str) -> str:
         return self.price_sources.get(model, "list")
@@ -445,6 +478,7 @@ class Settings(BaseSettings):
             prices=self.custom_prices(),
             published=published.prices,
             published_at=published.fetched_at,
+            published_problem=published_prices.read_problem(self.provider_name()),
         )
 
     def api_key_for(self, provider: str | None = None) -> str | None:
@@ -514,7 +548,16 @@ def load_targets_config(config_dir: Path | None = None) -> TargetsConfig:
 def load_models_config(config_dir: Path | None = None) -> ModelsConfig:
     """models.yaml exactly as written, before any provider choice is applied to it."""
     cdir = Path(config_dir or os.environ.get("SASTRIKE_CONFIG_DIR") or DEFAULT_CONFIG_DIR)
-    return ModelsConfig.model_validate(_read_yaml(cdir / "models.yaml"))
+    raw = _read_yaml(cdir / "models.yaml")
+    if isinstance(raw, dict) and "fallback_price" in raw:
+        # An own copy of the config from before prices had to be real. Loading it silently would
+        # leave its owner thinking that stand-in price still applies.
+        get_logger(__name__).warning(
+            "config.fallback_price_ignored",
+            file=str(cdir / "models.yaml"),
+            detail="fallback_price is no longer used: a model with no price needs one typed in Setup",
+        )
+    return ModelsConfig.model_validate(raw)
 
 
 def load_config(config_dir: Path | None = None) -> tuple[SastrikeConfig, ModelsConfig, Settings]:

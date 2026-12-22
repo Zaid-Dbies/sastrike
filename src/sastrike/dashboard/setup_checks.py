@@ -128,6 +128,8 @@ def model_choice(env_path: Path) -> dict:
         "model_problem": models.model_problem() or "",
         # A model in use with no known price: a sentence saying what to do, else "". Blocks a scan.
         "price_problem": "" if models.model_problem() else models.price_problem() or "",
+        # The same for a scan that skips the audit: the Auditor's model then needs no price.
+        "price_problem_without_audit": "" if models.model_problem() else models.price_problem(no_audit=True) or "",
         "price_note": models.price_note,
         # When the service's own price list was read, as YYYY-MM-DD ("" when none is in use).
         "prices_read": models.published_at.date().isoformat() if models.published_at else "",
@@ -158,13 +160,13 @@ def _saved_price(price_in: Any, price_out: Any, cached: Any) -> dict | None:
 
 
 def _prices_in_use(models: Any) -> list[dict]:
-    from sastrike.router.pricing import UnknownModelPrice, price_for
+    from sastrike.router.pricing import UnknownModelPrice
     from sastrike.router.providers import MODEL_NOT_SET
 
     rows: list[dict] = []
     for model in sorted({e.model for e in models.agents.values()} - {MODEL_NOT_SET}):
         try:
-            price = price_for(model, models.prices)
+            price = models.price_of(model)
         except UnknownModelPrice:
             rows.append({"model": model, "input": None, "output": None, "cached_input": None, "source": "none"})
             continue

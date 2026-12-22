@@ -33,7 +33,7 @@ from sastrike.router.base import (
 )
 from sastrike.router.common import ANSWER_ATTEMPTS, NoAnswerError, add_usage, last_note
 from sastrike.router.openai_backend import ConfigError, OpenAIBackend
-from sastrike.router.pricing import charged_usd, price_for, usd_for
+from sastrike.router.pricing import charged_usd, usd_for
 from sastrike.router.providers import ANTHROPIC_BASE_URL, UnknownProviderError, get_provider
 from sastrike.router.tools import (
     ToolArgumentError,
@@ -52,6 +52,7 @@ logger = get_logger(__name__)
 T = TypeVar("T", bound=BaseModel)
 
 _ANSWER_NOW = "Your answer could not be read. Give your final answer now, in the required format, and nothing else."
+_TOOLS_CLOSED = "The tools are closed: this call was not run. Give your final answer now."
 
 CHARS_PER_TOKEN = 3.5
 TOOL_CONCURRENCY = 4
@@ -149,7 +150,7 @@ class ModelRouter:
         self._check_contract(agent, messages)
         config = self.config_for(agent)
         backend = self._backend_for(config)
-        price = price_for(config.model, self._models_cfg.prices)
+        price = self._models_cfg.price_of(config.model)
         kinds: Counter[str] = Counter()
         messages = self._guard_messages(messages, kinds)
 
@@ -237,7 +238,7 @@ class ModelRouter:
         self._check_contract(agent, messages)
         config = self.config_for(agent)
         backend = self._backend_for(config)
-        price = price_for(config.model, self._models_cfg.prices)
+        price = self._models_cfg.price_of(config.model)
         tool_specs = [t.spec for t in tools]
         handlers_by_name = {t.spec.name: t for t in tools}
 
@@ -325,6 +326,14 @@ class ModelRouter:
                         f"agent {agent!r} did not return structured output after {max_turns} turns and "
                         f"{answers_refused} answers with the tools closed. Last answer: {why or 'could not be read'}"
                     )
+                # A tool asked for although the tools are closed still needs its reply: a call left
+                # without one makes the next request a conversation strict services refuse.
+                replied = {item.get("call_id") for item in output_items if isinstance(item, dict)}
+                input_items.extend(
+                    {"type": "function_call_output", "call_id": call.call_id, "output": _TOOLS_CLOSED}
+                    for call in function_calls
+                    if call.call_id not in replied
+                )
                 if not why:
                     # This backend wrote nothing back: say it here, so the next try is not the same request.
                     input_items.append({"role": "user", "content": _ANSWER_NOW})

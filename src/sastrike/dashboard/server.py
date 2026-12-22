@@ -761,19 +761,28 @@ def _add_control_routes(
         await _fresh_prices()
         return await asyncio.to_thread(setup_checks.setup_state, cfg, env_file)
 
-    def _require_price(choice: dict) -> None:
-        """409 while a model in use has no known price: no cost is shown that is not a real one."""
-        if choice["price_problem"]:
-            raise HTTPException(status_code=409, detail=choice["price_problem"])
+    def _require_price(choice: dict, *, no_audit: bool = False) -> None:
+        """409 while a model in use has no known price: no cost is shown that is not a real one.
+        `no_audit`: the scan skips the audit, so the Auditor's model is not in use."""
+        problem = choice["price_problem_without_audit" if no_audit else "price_problem"]
+        if problem:
+            raise HTTPException(status_code=409, detail=problem)
 
-    async def _require_model_setup(action: str) -> None:
+    def _skips_the_audit(run_id: str) -> bool:
+        try:
+            manifest = json.loads((registry.run_dir(run_id) / "manifest.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return False
+        return isinstance(manifest, dict) and manifest.get("no_audit") is True
+
+    async def _require_model_setup(action: str, run_id: str) -> None:
         """409 unless the chosen provider has a key, a model to use and a price for it."""
         choice = await _fresh_prices()
         if keystore.key_source(env_file, choice["key_env"]) == "missing":
             raise HTTPException(status_code=409, detail=f"Add an API key in Setup before {action} a scan.")
         if choice["model_problem"]:
             raise HTTPException(status_code=409, detail=choice["model_problem"])
-        _require_price(choice)
+        _require_price(choice, no_audit=await asyncio.to_thread(_skips_the_audit, run_id))
 
     @app.post("/api/setup/key", dependencies=token_and_origin)
     async def save_key(body: KeyBody) -> dict:
@@ -916,7 +925,7 @@ def _add_control_routes(
         except uploads.UploadError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         # An estimate needs a real price to be an estimate: the price list is read again for each one.
-        _require_price(await _fresh_prices(for_an_estimate=True))
+        _require_price(await _fresh_prices(for_an_estimate=True), no_audit=body.no_audit)
         try:
             run_id = await manager.create_scan(
                 target, budget_usd=body.budget_usd, mode=body.mode, no_audit=body.no_audit
@@ -936,7 +945,7 @@ def _add_control_routes(
     @app.post("/api/runs/{run_id}/start", dependencies=token_and_origin)
     async def start(run_id: str, body: StartBody) -> dict:
         _require_run_id(run_id)
-        await _require_model_setup("starting")
+        await _require_model_setup("starting", run_id)
         try:
             await manager.start(run_id, budget_usd=body.budget_usd, proceed_over_estimate=body.proceed_over_estimate)
         except (ScanBusyError, ScanStateError) as exc:
@@ -955,7 +964,7 @@ def _add_control_routes(
     @app.post("/api/runs/{run_id}/resume", dependencies=token_and_origin)
     async def resume(run_id: str, body: ResumeBody | None = None) -> dict:
         _require_run_id(run_id)
-        await _require_model_setup("resuming")
+        await _require_model_setup("resuming", run_id)
         try:
             await manager.resume(run_id, budget_usd=body.budget_usd if body else None)
         except (ScanBusyError, ScanStateError) as exc:

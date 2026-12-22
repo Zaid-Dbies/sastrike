@@ -80,7 +80,7 @@ async def run_auditor(run: Any, db: Any, aset: Any) -> list[Finding]:
     # one unreadable answer costs the verdict of one cluster and not of the whole scan.
     queue: deque[list[Cluster]] = deque(batches)
     done = 0
-    unanswered = 0
+    unanswered: list[Cluster] = []
     while queue:
         batch = queue.popleft()
         done += 1
@@ -102,9 +102,10 @@ async def run_auditor(run: Any, db: Any, aset: Any) -> list[Finding]:
                 middle = len(batch) // 2
                 queue.extendleft([batch[middle:], batch[:middle]])
                 continue
-            # Alone and still no answer: the finding stays for the person to judge. Its cluster is not
-            # checkpointed, so a resumed scan asks the Auditor about it once more.
-            unanswered += 1
+            # Alone and still no answer: the finding stays for the person to judge. Its cluster is
+            # checkpointed only when the whole audit is over (below), so a scan cut short before
+            # that asks the Auditor about it once more.
+            unanswered.append(batch[0])
             updated, warnings = apply_audit_result(clusters_by_id, AuditResult(verdicts=[]), redacted_root=redacted_root)
             for w in warnings:
                 log.warning("auditor.verdict_warning", run_id=run.run_id, detail=w)
@@ -138,12 +139,19 @@ async def run_auditor(run: Any, db: Any, aset: Any) -> list[Finding]:
         run.save_checkpoint()
 
     if unanswered:
+        # The audit is over: no verdict is now these groups' result. Asking again on a later resume
+        # (the one that follows the person's approval, say) would confirm a finding after the
+        # approval step, where nobody is shown it and no report lists it.
+        for cluster in unanswered:
+            run.checkpoint.mark_done(cluster.unit)
+        run.save_checkpoint()
         bus.emit(
             EventKind.LOG,
             level="warning",
             message=(
-                f"The Auditor could not give a verdict for {unanswered} finding group(s): the model's answer "
-                "could not be read. They are marked unverified for you to judge; resuming the scan asks again."
+                f"The Auditor could not give a verdict for {len(unanswered)} finding group(s): the model's "
+                "answer could not be read. They are marked unverified for you to judge, and the report "
+                "lists them as not verified."
             ),
         )
 

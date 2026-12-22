@@ -67,6 +67,8 @@ def _published_prices_in_tmp(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: 
     folder = tmp_path_factory.mktemp("published-prices")
     monkeypatch.setattr(published_prices, "cache_dir", lambda: folder)
     monkeypatch.setattr(published_prices, "_failed_at", {})
+    monkeypatch.setattr(published_prices, "_read_problems", {})
+    monkeypatch.setattr(published_prices, "_unsaved", {})
 
     async def no_network(url: str) -> dict:
         raise httpx.ConnectError(f"no network in tests: {url}")

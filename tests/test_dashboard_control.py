@@ -593,6 +593,29 @@ def test_a_price_typed_in_setup_is_saved_and_replaces_the_rough_one(env) -> None
     ]
 
 
+def test_a_scan_that_skips_the_audit_is_not_refused_over_the_auditor_price(env) -> None:
+    from sastrike.config import PriceEntry
+    from sastrike.router import published_prices
+
+    app, _, _ = env
+    published_prices.save("openrouter", {"vendor/main-model": PriceEntry(input=0.034, cached_input=0.009, output=0.46)})
+    c = _client(app)
+    assert _choose(c, auditor_model="vendor/audit-model").status_code == 200
+    body = {"target_path": _uploaded_target(app), "budget_usd": 5, "mode": "full", "no_audit": False}
+
+    with_audit = c.post("/api/scans", json=body)
+    assert with_audit.status_code == 409 and "SASTRIKE_AUDITOR_PRICE_INPUT" in with_audit.json()["detail"]
+    assert c.post("/api/scans", json={**body, "no_audit": True}).status_code == 200
+
+
+def test_setup_says_when_the_price_list_could_not_be_read(env) -> None:
+    app, _, _ = env
+    c = _client(app)
+    assert _choose(c).status_code == 200  # no network in tests: OpenRouter's list cannot be read
+    problem = c.get("/api/setup").json()["price_problem"]
+    assert "vendor/main-model" in problem and "OpenRouter's price list could not be read" in problem
+
+
 def test_every_estimate_reads_the_price_list_again(env, monkeypatch) -> None:
     from sastrike.router import published_prices
 
