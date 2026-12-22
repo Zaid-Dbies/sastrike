@@ -286,12 +286,26 @@ removes false positives. Under "Your own prices, and another model for the Audit
 page you can name a different model for it, from the same provider. In `.env` this is
 `SASTRIKE_AUDITOR_MODEL`. Leave it empty and the Auditor uses the same model as the other steps.
 
-**Prices.** Estimates and the budget use the price table in `config/models.yaml`. It has prices for
-the OpenAI, Claude and Gemini models listed above. The Setup page shows the price counted for each
-model in use and where it comes from. For a model with no price in the table Sastrike counts a high
-fallback price and says that the estimate is rough.
+**Prices.** Every amount Sastrike shows comes from a real price. It is never a stand-in. A model's
+price is taken from the first of these that has one:
 
-**Your own prices.** For a model from OpenRouter, Groq or any other service, type what the service
+1. the price you typed on the Setup page;
+2. the price the service publishes. OpenRouter publishes one for every model, and Sastrike reads
+   that public list again for every estimate, so the estimate uses the price of that moment. The
+   request carries nothing about you or your code. If OpenRouter cannot be reached, the last list
+   that was read is used, and the estimate shows when it was read;
+3. the price table in `config/models.yaml`, which covers the OpenAI, Claude and Gemini models
+   listed above.
+
+The Setup page shows the price counted for each model in use and where it comes from. A model with
+no price from any of the three has none: Setup says so, and a scan is not estimated or started
+until you type the price.
+
+**What a scan really cost.** OpenRouter states in every answer what the call cost. Sastrike records
+that amount as the spend, so the total matches your OpenRouter bill. For other services the spend is
+the tokens the service counted, at the price above.
+
+**Your own prices.** For a model from Groq, DeepSeek or any other service, type what the service
 charges on the Setup page: the input price, the output price and, if you know it, the cached input
 price, in US dollars per million tokens. The estimate and the spending limit then use your numbers.
 Your price also wins over the table when the same model costs something else where you buy it. In
@@ -299,6 +313,12 @@ Your price also wins over the table when the same model costs something else whe
 for `SASTRIKE_MODEL`, and `SASTRIKE_AUDITOR_PRICE_INPUT`, `SASTRIKE_AUDITOR_PRICE_OUTPUT` and
 `SASTRIKE_AUDITOR_PRICE_CACHED_INPUT` for the Auditor's model. A price needs the model it belongs
 to: with the model box empty, the recommended models and their table prices are used.
+
+**What the estimate is.** The estimate is the size of your project in tokens, multiplied by what a
+measured reference scan used per token of code, at the price above. Nothing is added on top, and a
+step the scan does not run is not counted. The estimate screen lists what the figure rests on: each
+model's price, where the price is from, and whether finished scans on this computer have corrected
+it yet. The spending limit is what stops a scan that costs more than estimated.
 
 **How the estimate is corrected.** After a scan finishes, Sastrike compares what each step cost with
 what it estimated and corrects the next estimate by the typical difference of the last ten scans. A
@@ -308,7 +328,9 @@ unusual scan cannot make the next estimate useless.
 
 **`custom`** is set in `.env` only, with `OPENAI_BASE_URL` pointing at the service (for Ollama,
 `http://localhost:11434/v1`). The web UI does not offer it, because an address typed into a web form
-could send your code anywhere. The model must support tool calling.
+could send your code anywhere. The model must support tool calling. Give its price in `.env` too;
+for a model that runs on your own computer, set `SASTRIKE_PRICE_INPUT=0` and
+`SASTRIKE_PRICE_OUTPUT=0`.
 
 **What is tested.** OpenAI has been used for real scans. The Claude, Gemini and other connectors are
 covered by automated tests that fake the provider's replies. No scan has been run against those

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import math
 import os
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -78,7 +79,8 @@ class BudgetConfig(BaseModel):
     smoke_usd: float = 1.0
     research_center_usd_per_day: float = 5.0
     warn_at_fraction: float = 0.8
-    estimator_safety_factor: float = 1.5
+    # Multiplies every estimate. 1.0: nothing is added on top of what was calculated.
+    estimator_safety_factor: float = 1.0
 
 
 class ExcludeRule(BaseModel):
@@ -228,9 +230,13 @@ class ModelsConfig(BaseModel):
     prices: dict[str, PriceEntry]
     # provider name -> {tier: model}: the models used when that provider is chosen.
     providers: dict[str, dict[str, str]] = Field(default_factory=dict)
-    # Counted for a model that has no entry in `prices` (a model the user named themselves).
-    fallback_price: PriceEntry | None = None
-    # Set by `for_provider` when a fallback price is in use; shown to the user next to estimates.
+    # Where the price of each model in use is from: "yours" (typed in Setup), "published" (the
+    # service's own price list) or "list" (`prices` in models.yaml). Filled by `for_provider`; a model
+    # that is not named here is from the list.
+    price_sources: dict[str, str] = Field(default_factory=dict)
+    # When the service's price list was read (None: no published price is in use).
+    published_at: datetime | None = None
+    # Set by `for_provider`: the same sentence as `price_problem()`, or "".
     price_note: str = ""
     reasoning_model_prefixes: list[str] = Field(default_factory=list)
     temperature_unsupported_prefixes: list[str] = Field(default_factory=list)
@@ -243,6 +249,8 @@ class ModelsConfig(BaseModel):
         *,
         auditor_model: str | None = None,
         prices: dict[str, PriceEntry] | None = None,
+        published: dict[str, PriceEntry] | None = None,
+        published_at: datetime | None = None,
     ) -> ModelsConfig:
         """This config with every agent pointed at `provider`. `model`, when given, is used for every
         agent; otherwise each agent gets the provider's model for its tier. A provider with no model
@@ -250,9 +258,12 @@ class ModelsConfig(BaseModel):
         still be opened and fixed. `auditor_model`, when given, is used for the Auditor alone: the
         step that re-checks every finding may run on another model than the one that finds them.
 
-        `prices` are the user's own prices by model name. For a model in use they win over the list
-        in models.yaml (the same model can cost something else through another service). Models
-        with no price at all get `fallback_price`, and `price_note` says so."""
+        `prices` are the user's own prices by model name. For a model in use they win over
+        `published` (the prices the service itself publishes, read at `published_at`), which win over
+        the list in models.yaml: the same model can cost something else through another service.
+
+        A model with no price from any of the three gets none. Nothing is made up for it:
+        `price_problem()` says what is missing, and no scan is estimated or started until it is given."""
         from sastrike.router.providers import DEFAULT_PROVIDER, MODEL_NOT_SET, get_provider
 
         name = get_provider(provider).name
@@ -275,22 +286,46 @@ class ModelsConfig(BaseModel):
 
         in_use = {e.model for e in agents.values()} - {MODEL_NOT_SET}
         table = dict(self.prices)
-        table.update({m: price for m, price in (prices or {}).items() if m in in_use})
-        prices = table
-        unpriced: list[str] = []
-        for chosen in sorted(in_use):
-            known = chosen in prices or any(chosen.startswith(key) for key in prices)
-            if not known and self.fallback_price is not None:
-                prices[chosen] = self.fallback_price
-                unpriced.append(chosen)
-        note = ""
-        if unpriced and self.fallback_price is not None:
-            fp = self.fallback_price
-            note = (
-                f"Sastrike has no price list for {', '.join(unpriced)}, so cost estimates and the budget "
-                f"are rough: they count ${fp.input:g} per million tokens in and ${fp.output:g} out."
-            )
-        return self.model_copy(update={"agents": agents, "prices": prices, "price_note": note})
+        sources: dict[str, str] = {}
+        for origin, given in (("published", published or {}), ("yours", prices or {})):
+            for chosen in in_use & set(given):
+                table[chosen] = given[chosen]
+                sources[chosen] = origin
+        used_published = "published" in sources.values()
+        chosen_cfg = self.model_copy(
+            update={
+                "agents": agents,
+                "prices": table,
+                "price_sources": sources,
+                "published_at": published_at if used_published else None,
+            }
+        )
+        return chosen_cfg.model_copy(update={"price_note": chosen_cfg.price_problem() or ""})
+
+    def unpriced_models(self) -> list[str]:
+        """The models in use that have no price: not typed by the user, not published by the
+        service, and not in the list."""
+        from sastrike.router.pricing import UnknownModelPrice, price_for
+        from sastrike.router.providers import MODEL_NOT_SET
+
+        missing: list[str] = []
+        for model in sorted({e.model for e in self.agents.values()} - {MODEL_NOT_SET}):
+            try:
+                price_for(model, self.prices)
+            except UnknownModelPrice:
+                missing.append(model)
+        return missing
+
+    def price_problem(self) -> str | None:
+        """Why no real cost can be shown with this config, as a sentence; None when every model in
+        use has a price."""
+        from sastrike.router.pricing import missing_price_message
+
+        missing = self.unpriced_models()
+        return missing_price_message(missing) if missing else None
+
+    def price_source(self, model: str) -> str:
+        return self.price_sources.get(model, "list")
 
     def model_problem(self) -> str | None:
         """Why no model call can be made with this config, as a sentence; None when it is usable."""
@@ -400,11 +435,16 @@ class Settings(BaseSettings):
 
     def chosen_models(self, raw: ModelsConfig) -> ModelsConfig:
         """`raw` (models.yaml as written) with this choice of provider, models and prices applied."""
+        from sastrike.router import published_prices
+
+        published = published_prices.load(self.provider_name())
         return raw.for_provider(
             self.provider_name(),
             self.sastrike_model,
             auditor_model=self.sastrike_auditor_model,
             prices=self.custom_prices(),
+            published=published.prices,
+            published_at=published.fetched_at,
         )
 
     def api_key_for(self, provider: str | None = None) -> str | None:

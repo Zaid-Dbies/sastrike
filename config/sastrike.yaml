@@ -6,9 +6,10 @@ budget:
   smoke_usd: 1.00             # `--smoke` mode: a deliberately tiny run to prove plumbing
   research_center_usd_per_day: 5.00   # separate budget for the Research Center
   warn_at_fraction: 0.8       # emit budget.warning at 80%
-  estimator_safety_factor: 1.25  # the token/cost model is now measured (within ~2% on a reference scan),
-                                 # so the blanket margin can shrink; per-agent calibration from
-                                 # runs/calibration.json refines it further after each run.
+  estimator_safety_factor: 1.0   # nothing is added on top of the calculated estimate: the figure shown is
+                                 # the calculation itself. Per-agent calibration from runs/calibration.json
+                                 # corrects it with what finished scans really cost. The spending limit,
+                                 # not a padded estimate, is what stops a scan that costs more.
 
 analysis_set:
   # First-party code only. Gitignore-style patterns, evaluated relative to the target root.

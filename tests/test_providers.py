@@ -14,7 +14,7 @@ from sastrike.config import (
     load_config,
 )
 from sastrike.router.base import Usage
-from sastrike.router.pricing import price_for, usd_for
+from sastrike.router.pricing import UnknownModelPrice, price_for, usd_for
 from sastrike.router.providers import (
     MODEL_NOT_SET,
     PROVIDERS,
@@ -38,7 +38,6 @@ def _cfg() -> ModelsConfig:
             "claude-haiku-5-5": PriceEntry(input=0.1, cached_input=0.01, output=0.5),
         },
         providers={"anthropic": {"strong": "claude-opus-5-5", "mid": "claude-opus-5-5", "small": "claude-sonnet-5-5", "tiny": "claude-haiku-5-5"}},
-        fallback_price=PriceEntry(input=5.0, cached_input=5.0, output=30.0),
         estimator=EstimatorConfig(passes={}),
     )
 
@@ -88,10 +87,11 @@ def test_a_provider_without_a_model_list_waits_for_a_model_name():
     assert _cfg().for_provider("anthropic", None).model_problem() is None
 
 
-def test_a_model_with_no_price_gets_the_fallback_price_and_says_so():
+def test_a_model_with_no_price_gets_none_and_says_so():
     out = _cfg().for_provider("groq", "some/model-70b")
-    assert price_for("some/model-70b", out.prices).output == 30.0
-    assert "some/model-70b" in out.price_note
+    with pytest.raises(UnknownModelPrice):
+        price_for("some/model-70b", out.prices)
+    assert "some/model-70b" in out.price_note and out.price_problem() == out.price_note
     # a known model is not touched
     assert price_for("gpt-5.5", out.prices).input == 5.0
 

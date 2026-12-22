@@ -190,7 +190,31 @@ def test_a_model_with_no_price_is_flagged_in_setup(env) -> None:
     c = _client(app)
     c.post("/api/setup/key", json={"key": GOOD_KEY, "provider": "groq", "model": "some/model-70b"})
     body = c.get("/api/setup").json()
-    assert body["ready"] is True and "some/model-70b" in body["price_note"]
+    # no price is made up for it, and no scan can be estimated or started until one is typed
+    assert body["ready"] is False and "some/model-70b" in body["price_problem"]
+    assert body["prices_in_use"] == [{"model": "some/model-70b", "input": None, "output": None, "cached_input": None, "source": "none"}]
+    target = _uploaded_target(app)
+    new = c.post("/api/scans", json={"target_path": target, "budget_usd": 5, "mode": "full", "no_audit": False})
+    assert new.status_code == 409 and "some/model-70b" in new.json()["detail"] and "Setup" in new.json()["detail"]
+    start = c.post(f"/api/runs/{RUN_ID}/start", json={"budget_usd": 5})
+    assert start.status_code == 409 and "no price" in start.json()["detail"]
+
+
+def test_an_openrouter_model_shows_its_published_price_in_setup(env) -> None:
+    from sastrike.config import PriceEntry
+    from sastrike.router import published_prices
+
+    app, manager, _ = env
+    published_prices.save("openrouter", {"vendor/main-model": PriceEntry(input=0.034, cached_input=0.009, output=0.46)})
+    c = _client(app)
+    assert _choose(c).status_code == 200
+    state = c.get("/api/setup").json()
+    assert state["ready"] is True and state["price_problem"] == "" and state["prices_read"]
+    assert state["prices_in_use"] == [
+        {"model": "vendor/main-model", "input": 0.034, "output": 0.46, "cached_input": 0.009, "source": "published"}
+    ]
+    new = c.post("/api/scans", json={"target_path": _uploaded_target(app), "budget_usd": 5, "mode": "full", "no_audit": False})
+    assert new.status_code == 200 and manager.calls[-1][0] == "create_scan"
 
 
 def test_provider_set_in_the_shell_cannot_be_changed_from_the_web(env, monkeypatch) -> None:
@@ -569,6 +593,32 @@ def test_a_price_typed_in_setup_is_saved_and_replaces_the_rough_one(env) -> None
     ]
 
 
+def test_every_estimate_reads_the_price_list_again(env, monkeypatch) -> None:
+    from sastrike.router import published_prices
+
+    reads: list[str] = []
+
+    async def listing(url: str) -> dict:
+        reads.append(url)
+        cents = len(reads)  # a different price at every read
+        return {"data": [{"id": "vendor/main-model", "pricing": {"prompt": f"0.00000{cents}", "completion": "0.000009"}}]}
+
+    monkeypatch.setattr(published_prices, "fetch_json", listing)
+    app, _, _ = env
+    c = _client(app)
+    assert _choose(c).status_code == 200
+    c.get("/api/setup")
+    c.get("/api/setup")
+    assert len(reads) == 1  # looking at Setup does not read it again the same day
+
+    body = {"target_path": _uploaded_target(app), "budget_usd": 5, "mode": "full", "no_audit": False}
+    assert c.post("/api/scans", json=body).status_code == 200
+    assert c.post("/api/scans", json=body).status_code == 200
+
+    assert len(reads) == 3  # one read per estimate
+    assert c.get("/api/setup").json()["prices_in_use"][0]["input"] == 3.0  # the price of the last read
+
+
 def test_saving_again_with_the_price_boxes_empty_removes_the_price(env) -> None:
     app, _, tmp_path = env
     c = _client(app)
@@ -576,7 +626,7 @@ def test_saving_again_with_the_price_boxes_empty_removes_the_price(env) -> None:
     assert _choose(c, price=None).status_code == 200
     assert "SASTRIKE_PRICE" not in (tmp_path / ".env").read_text(encoding="utf-8")
     state = c.get("/api/setup").json()
-    assert state["price"] is None and state["prices_in_use"][0]["source"] == "rough"
+    assert state["price"] is None and state["prices_in_use"][0]["source"] == "none"
 
 
 def test_the_auditor_gets_its_own_model_and_price(env) -> None:
@@ -591,7 +641,7 @@ def test_the_auditor_gets_its_own_model_and_price(env) -> None:
     assert state["auditor_price"] == {"input": 2.0, "output": 8.0, "cached_input": None}
     assert state["models_in_use"] == ["vendor/audit-model", "vendor/main-model"]
     by_model = {row["model"]: row["source"] for row in state["prices_in_use"]}
-    assert by_model == {"vendor/audit-model": "yours", "vendor/main-model": "rough"}
+    assert by_model == {"vendor/audit-model": "yours", "vendor/main-model": "none"}
     # emptied again: the Auditor goes back to the model of the other steps
     assert _choose(c, auditor_model="").status_code == 200
     assert "SASTRIKE_AUDITOR" not in (tmp_path / ".env").read_text(encoding="utf-8")

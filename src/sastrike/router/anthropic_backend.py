@@ -29,6 +29,7 @@ from sastrike.router.common import (
     AssistantTurn,
     FunctionCall,
     ModelRefusedError,
+    NoAnswerError,
     RateLimitGate,
     TurnResponse,
     add_usage,
@@ -93,7 +94,7 @@ class AnthropicBackend:
                 return CompletionResult(parsed=turn.output_parsed, usage=usage, model=turn.model, raw=turn.raw)
             items.extend(turn.output)
             why = _last_text(turn.output)
-        raise RuntimeError(f"Claude did not return an answer in the required format. {why}".strip())
+        raise NoAnswerError(f"Claude did not return an answer in the required format. {why}".strip())
 
     async def complete_with_tools(
         self,

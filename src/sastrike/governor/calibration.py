@@ -39,10 +39,20 @@ def _ai_review_incomplete(run_dir: Path) -> bool:
 
 
 class CalibrationFactors(dict[str, float]):
-    """agent -> calibration factor. Missing agents default to 1.0 (no adjustment yet)."""
+    """agent -> calibration factor. Missing agents default to 1.0 (no adjustment yet).
+
+    `scans` is how many finished scans each factor was measured on (at most `HISTORY_LIMIT`), so an
+    estimate can say whether it has been corrected by real scans on this computer or by none yet."""
+
+    def __init__(self, *args: object, **kwargs: float) -> None:
+        super().__init__(*args, **kwargs)
+        self.scans: dict[str, int] = {}
 
     def __missing__(self, key: str) -> float:
         return 1.0
+
+    def measured_scans(self) -> int:
+        return max(self.scans.values(), default=0)
 
 
 def _calibration_path(runs_dir: Path) -> Path:
@@ -59,6 +69,7 @@ def load_calibration(runs_dir: Path) -> CalibrationFactors:
         history = entry.get("history") or []
         if history:
             factors[agent] = _bounded(entry.get("factor", median(history)))
+            factors.scans[agent] = len(history)
     return factors
 
 
@@ -122,4 +133,5 @@ def update_calibration(runs_dir: Path, run_dir: Path) -> CalibrationFactors:
         history = entry.get("history") or []
         if history:
             factors[agent] = _bounded(entry.get("factor", median(history)))
+            factors.scans[agent] = len(history)
     return factors

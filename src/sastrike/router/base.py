@@ -40,6 +40,9 @@ class Usage:
     cached_input_tokens: int = 0
     reasoning_tokens: int = 0
     cache_write_tokens: int = 0
+    # What the service says it charged for this call, in US dollars. None: it did not say, and the
+    # cost is counted from the tokens and the price.
+    cost_usd: float | None = None
 
 
 @dataclass(frozen=True)

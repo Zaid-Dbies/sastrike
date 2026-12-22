@@ -11,6 +11,17 @@ class UnknownModelPrice(Exception):
     """No price entry (exact or prefix) matches the given model id."""
 
 
+def missing_price_message(models: list[str]) -> str:
+    """What to tell the user when `models` have no price. Sastrike never fills one in: a made-up
+    price turned a scan that cost cents into an estimate of sixty dollars."""
+    names = ", ".join(models)
+    return (
+        f"Sastrike has no price for {names}. Type what your service charges for a million tokens in "
+        "Setup (or set SASTRIKE_PRICE_INPUT and SASTRIKE_PRICE_OUTPUT). A scan needs it to show the "
+        "real cost and to keep your spending limit."
+    )
+
+
 def price_for(model: str, prices: dict[str, PriceEntry]) -> PriceEntry:
     """Exact match first, then the longest key that `model` starts with. Raises UnknownModelPrice."""
     exact = prices.get(model)
@@ -23,7 +34,7 @@ def price_for(model: str, prices: dict[str, PriceEntry]) -> PriceEntry:
             best = entry
             best_len = len(key)
     if best is None:
-        raise UnknownModelPrice(f"no price entry (exact or prefix) for model {model!r}")
+        raise UnknownModelPrice(missing_price_message([model]))
     return best
 
 
@@ -46,3 +57,10 @@ def usd_for(usage: Usage, price: PriceEntry) -> float:
         + usage.output_tokens * price.output
     ) / 1_000_000
     return usd
+
+
+def charged_usd(usage: Usage, price: PriceEntry) -> float:
+    """What a call cost: the amount the service says it charged when it says so, else the tokens it
+    counted at `price`. The service's own figure is the one on the user's bill; it also covers what
+    a price list cannot, such as which of several hosts served the call."""
+    return usage.cost_usd if usage.cost_usd is not None else usd_for(usage, price)

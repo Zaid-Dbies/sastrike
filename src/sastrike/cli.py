@@ -145,6 +145,24 @@ def scan(
     )
 
 
+async def _config_for_a_scan(*, estimating: bool) -> tuple[Any, Any, Any]:
+    """The configuration for a scan. A service that publishes its prices (OpenRouter) has its list
+    read first, so a model the user named is counted at its real price: every time when the scan is
+    about to be estimated, else at most once a day. Exits with the reason when a model in use still
+    has no known price: no cost is shown that is not a real one."""
+    from sastrike.router import published_prices
+
+    cfg, models_cfg, settings = load_config()
+    if settings.provider_name() in published_prices.FEEDS:
+        await published_prices.refresh(settings.provider_name(), force=estimating)
+        cfg, models_cfg, settings = load_config()
+    problem = None if models_cfg.model_problem() else models_cfg.price_problem()
+    if problem:
+        console.print(f"[red]error:[/red] {rich_escape(problem)}")
+        raise typer.Exit(code=1)
+    return cfg, models_cfg, settings
+
+
 MAX_PARALLEL_CAP = SWARM_MAX_PARALLEL_CAP  # hard cap: at most 5 concurrent SAST slices
 
 
@@ -186,7 +204,7 @@ async def _scan(
     from sastrike.target.baseline import load_baseline
     from sastrike.target.loader import TargetError, load_target
 
-    cfg, models_cfg, settings = load_config()
+    cfg, models_cfg, settings = await _config_for_a_scan(estimating=True)
     if max_parallel is not None:
         cfg.swarm_max_parallel = max_parallel
     configure_logging(None)
@@ -268,7 +286,7 @@ async def _resume(
     from sastrike.orchestrator.loop import execute
     from sastrike.orchestrator.run import Run
 
-    cfg, models_cfg, settings = load_config()
+    cfg, models_cfg, settings = await _config_for_a_scan(estimating=False)  # the estimate is already saved
     try:
         run = Run.load(run_id, cfg, models_cfg, settings)
     except FileNotFoundError as exc:

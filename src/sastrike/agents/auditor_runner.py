@@ -3,10 +3,12 @@
 
 from __future__ import annotations
 
+from collections import deque
 from typing import Any
 
 from sastrike.agents.auditor import AuditorAgent, apply_audit_result, batch_clusters
 from sastrike.agents.clusters import Cluster, cluster_findings
+from sastrike.agents.schemas import AuditResult
 from sastrike.agents.tools import build_tools
 from sastrike.contracts.events import EventKind
 from sastrike.contracts.finding import Engine, Finding
@@ -14,6 +16,8 @@ from sastrike.governor.budget import BudgetPaused
 from sastrike.logging import get_logger
 from sastrike.orchestrator.checkpoint import append_lines_durably
 from sastrike.orchestrator.run import atomic_write_json
+from sastrike.redaction.redactor import redacted_reason
+from sastrike.router.common import ModelRefusedError, NoAnswerError
 
 log = get_logger(__name__)
 
@@ -72,8 +76,16 @@ async def run_auditor(run: Any, db: Any, aset: Any) -> list[Finding]:
     # batched, so a rejection before a pause cannot shift which clusters a resumed run skips.
     batches = batch_clusters([c for c in clusters if not run.checkpoint.is_done(c.unit)])
 
-    for i, batch in enumerate(batches):
-        agent.set_status("working", task=f"audit batch {i + 1}/{len(batches)}")
+    # A queue, not a plain loop: a batch the Auditor cannot answer for is cut in half and put back, so
+    # one unreadable answer costs the verdict of one cluster and not of the whole scan.
+    queue: deque[list[Cluster]] = deque(batches)
+    done = 0
+    unanswered = 0
+    while queue:
+        batch = queue.popleft()
+        done += 1
+        task = f"audit batch {done}/{done + len(queue)}"
+        agent.set_status("working", task=task)
         clusters_by_id: dict[str, Cluster] = {c.id: c for c in batch}
 
         try:
@@ -81,8 +93,25 @@ async def run_auditor(run: Any, db: Any, aset: Any) -> list[Finding]:
                 batch, db, redacted_root, tools=tools, cache_key=f"sastrike:{run.run_id}:audit"
             )
         except BudgetPaused:
-            agent.set_status("paused", task=f"audit batch {i + 1}/{len(batches)}")
+            agent.set_status("paused", task=task)
             raise
+        except (NoAnswerError, ModelRefusedError) as exc:
+            reason = redacted_reason(exc, getattr(getattr(run, "cfg", None), "redaction", None))
+            log.warning("auditor.batch_failed", run_id=run.run_id, clusters=len(batch), reason=reason)
+            if len(batch) > 1:
+                middle = len(batch) // 2
+                queue.extendleft([batch[middle:], batch[:middle]])
+                continue
+            # Alone and still no answer: the finding stays for the person to judge. Its cluster is not
+            # checkpointed, so a resumed scan asks the Auditor about it once more.
+            unanswered += 1
+            updated, warnings = apply_audit_result(clusters_by_id, AuditResult(verdicts=[]), redacted_root=redacted_root)
+            for w in warnings:
+                log.warning("auditor.verdict_warning", run_id=run.run_id, detail=w)
+            for f in updated:
+                findings_by_fp[f.fingerprint] = f
+            _persist(updated, run)
+            continue
 
         # Named by the batch's first cluster id: positions restart at 0 on resume and would overwrite.
         atomic_write_json(
@@ -107,6 +136,16 @@ async def run_auditor(run: Any, db: Any, aset: Any) -> list[Finding]:
         for c in batch:
             run.checkpoint.mark_done(c.unit)
         run.save_checkpoint()
+
+    if unanswered:
+        bus.emit(
+            EventKind.LOG,
+            level="warning",
+            message=(
+                f"The Auditor could not give a verdict for {unanswered} finding group(s): the model's answer "
+                "could not be read. They are marked unverified for you to judge; resuming the scan asks again."
+            ),
+        )
 
     agent.set_status("done")
     agent.done()

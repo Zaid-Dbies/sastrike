@@ -744,17 +744,36 @@ def _add_control_routes(
         body = exc.detail if isinstance(exc.detail, dict) else {"detail": exc.detail}
         return JSONResponse(body, status_code=exc.status_code, headers=getattr(exc, "headers", None))
 
+    async def _fresh_prices(*, for_an_estimate: bool = False) -> dict:
+        """The model choice, after bringing the chosen service's published price list up to date.
+        The list is public. For an estimate it is read every time; for Setup, which only shows the
+        price, at most once a day. When the service cannot be reached the saved list is used."""
+        from sastrike.router import published_prices
+
+        choice = await asyncio.to_thread(setup_checks.model_choice, env_file)
+        if choice["provider"] in published_prices.FEEDS:
+            await published_prices.refresh(choice["provider"], force=for_an_estimate)
+            choice = await asyncio.to_thread(setup_checks.model_choice, env_file)
+        return choice
+
     @app.get("/api/setup", dependencies=token_only)
     async def get_setup() -> dict:
+        await _fresh_prices()
         return await asyncio.to_thread(setup_checks.setup_state, cfg, env_file)
 
-    def _require_model_setup(action: str) -> None:
-        """409 unless the chosen provider has a key and a model to use."""
-        choice = setup_checks.model_choice(env_file)
+    def _require_price(choice: dict) -> None:
+        """409 while a model in use has no known price: no cost is shown that is not a real one."""
+        if choice["price_problem"]:
+            raise HTTPException(status_code=409, detail=choice["price_problem"])
+
+    async def _require_model_setup(action: str) -> None:
+        """409 unless the chosen provider has a key, a model to use and a price for it."""
+        choice = await _fresh_prices()
         if keystore.key_source(env_file, choice["key_env"]) == "missing":
             raise HTTPException(status_code=409, detail=f"Add an API key in Setup before {action} a scan.")
         if choice["model_problem"]:
             raise HTTPException(status_code=409, detail=choice["model_problem"])
+        _require_price(choice)
 
     @app.post("/api/setup/key", dependencies=token_and_origin)
     async def save_key(body: KeyBody) -> dict:
@@ -816,6 +835,7 @@ def _add_control_routes(
             price=price,
             auditor_price=auditor_price,
         )
+        await _fresh_prices()  # the service just chosen may publish the price of the model just named
         return {"key": keystore.key_source(env_file, key_env), "provider": name}
 
     @app.post("/api/setup/ping", dependencies=token_and_origin)
@@ -895,6 +915,8 @@ def _add_control_routes(
             target = _scan_target(body.target_path)
         except uploads.UploadError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+        # An estimate needs a real price to be an estimate: the price list is read again for each one.
+        _require_price(await _fresh_prices(for_an_estimate=True))
         try:
             run_id = await manager.create_scan(
                 target, budget_usd=body.budget_usd, mode=body.mode, no_audit=body.no_audit
@@ -914,7 +936,7 @@ def _add_control_routes(
     @app.post("/api/runs/{run_id}/start", dependencies=token_and_origin)
     async def start(run_id: str, body: StartBody) -> dict:
         _require_run_id(run_id)
-        _require_model_setup("starting")
+        await _require_model_setup("starting")
         try:
             await manager.start(run_id, budget_usd=body.budget_usd, proceed_over_estimate=body.proceed_over_estimate)
         except (ScanBusyError, ScanStateError) as exc:
@@ -933,7 +955,7 @@ def _add_control_routes(
     @app.post("/api/runs/{run_id}/resume", dependencies=token_and_origin)
     async def resume(run_id: str, body: ResumeBody | None = None) -> dict:
         _require_run_id(run_id)
-        _require_model_setup("resuming")
+        await _require_model_setup("resuming")
         try:
             await manager.resume(run_id, budget_usd=body.budget_usd if body else None)
         except (ScanBusyError, ScanStateError) as exc:

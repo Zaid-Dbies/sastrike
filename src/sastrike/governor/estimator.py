@@ -1,15 +1,20 @@
 """Pre-flight cost estimate for a run: for each agent that reads the analysis set (per
 `models_cfg.estimator.passes` — by default sast, auditor, report), estimate input/output tokens
 from `AnalysisSet.included_tokens`, price them, then scale by max(safety_factor, 1.0) and that agent's
-calibration factor (actual/estimated from past runs)."""
+calibration factor (actual/estimated from past runs).
+
+What the figure rests on is kept with it (`CostEstimate.basis`) and shown to the user: the price of
+each model and where that price is from, and whether finished scans on this computer have corrected
+the token counts yet. A model with no known price is not estimated at all (`UnknownModelPrice`)."""
 
 from __future__ import annotations
 
 import math
+from datetime import UTC
 
 from pydantic import BaseModel
 
-from sastrike.config import ModelsConfig
+from sastrike.config import ModelsConfig, PriceEntry
 from sastrike.contracts import AnalysisSet
 from sastrike.governor.calibration import CalibrationFactors
 from sastrike.router.base import Usage
@@ -21,7 +26,11 @@ class AgentEstimate(BaseModel):
     model: str
     input_tokens: int
     output_tokens: int
+    # Tokens at the price, before any correction: what calibration compares real spend with.
     usd: float
+    # The figure shown for this step: `usd` corrected by what finished scans really cost. The
+    # steps' expected figures add up to the estimate's total. None in estimates saved before this.
+    expected_usd: float | None = None
 
 
 class CostEstimate(BaseModel):
@@ -35,6 +44,47 @@ class CostEstimate(BaseModel):
     budget_usd: float
     within_budget: bool
     explanation: list[str]
+    # What the figure rests on, in sentences for the user (see `_basis`).
+    basis: list[str] = []
+
+
+# The step that is not part of a scan: live checks are started later, by hand, and get their own
+# estimate then (`estimate_live_verify`). Counting it here added money no scan spends.
+NOT_PART_OF_A_SCAN = frozenset({"live-verify"})
+
+_PRICE_SOURCES = {
+    "yours": "The price you typed in Setup.",
+    "list": "From Sastrike's price list (config/models.yaml).",
+}
+
+
+def _price_source(models_cfg: ModelsConfig, model: str) -> str:
+    source = models_cfg.price_source(model)
+    if source == "published":
+        from sastrike.router.published_prices import PUBLISHERS
+
+        provider = next((e.provider for e in models_cfg.agents.values() if e.model == model), "")
+        publisher = PUBLISHERS.get(provider, "the service")
+        # To the minute: the list is read for every estimate, so this is normally "just now"; an
+        # older time means the service could not be reached and the saved list was used.
+        read = f", read {models_cfg.published_at.astimezone(UTC):%Y-%m-%d %H:%M} UTC" if models_cfg.published_at else ""
+        return f"{publisher}'s published price{read}."
+    return _PRICE_SOURCES.get(source, _PRICE_SOURCES["list"])
+
+
+def _basis(models_cfg: ModelsConfig, priced: dict[str, PriceEntry], calibration: CalibrationFactors) -> list[str]:
+    lines = [
+        f"{model}: ${price.input:g} in, ${price.output:g} out, ${price.cached_input:g} cached, per million "
+        f"tokens. {_price_source(models_cfg, model)}"
+        for model, price in priced.items()
+    ]
+    scans = calibration.measured_scans() if isinstance(calibration, CalibrationFactors) else 0
+    counted = "Token counts: the size of this project, multiplied by what a measured reference scan used per token of code"
+    if scans:
+        lines.append(f"{counted}, then corrected by the last {scans} finished scan{'' if scans == 1 else 's'} on this computer.")
+    else:
+        lines.append(f"{counted}. No scan has finished on this computer yet to correct it, so the first scan can differ.")
+    return lines
 
 
 def estimate(
@@ -89,10 +139,12 @@ def estimate(
     calibrated_subtotal_usd = 0.0  # raw x calibration, still pre-safety
     sast_input_tokens: int | None = None
 
+    priced: dict[str, PriceEntry] = {}  # model -> the price it is counted at, in the order first used
+
     for agent, agent_pass in passes.items():
         agent_model_cfg = models_cfg.agents.get(agent)
-        if agent_model_cfg is None:
-            # No route configured for this pass -> nothing to estimate or charge; skip it.
+        if agent_model_cfg is None or agent in NOT_PART_OF_A_SCAN:
+            # No route configured for this pass, or a step no scan runs -> nothing to estimate.
             continue
         model = agent_model_cfg.model
 
@@ -117,6 +169,7 @@ def estimate(
         output_tokens = math.ceil(input_tokens * agent_pass.output_ratio)
 
         price = price_for(model, models_cfg.prices)
+        priced.setdefault(model, price)
         # Prompt caching: in a tool-calling loop the conversation is re-sent every turn and the provider
         # serves most of it from cache at ~1/10th the input price. Measured 71% on a full run of a
         # test app (sast 67%, auditor 74%); ignoring it over-estimated cost by ~2x.
@@ -130,7 +183,10 @@ def estimate(
         calibrated_subtotal_usd += base_usd * factor
 
         per_agent.append(
-            AgentEstimate(agent=agent, model=model, input_tokens=input_tokens, output_tokens=output_tokens, usd=base_usd)
+            AgentEstimate(
+                agent=agent, model=model, input_tokens=input_tokens, output_tokens=output_tokens, usd=base_usd,
+                expected_usd=base_usd * factor * effective_safety,
+            )
         )
         explanation.append(
             f"{agent}: {input_tokens:,} input tokens x {agent_pass.input_multiplier:g} pass + "
@@ -161,6 +217,7 @@ def estimate(
         budget_usd=budget_usd,
         within_budget=within_budget,
         explanation=explanation,
+        basis=_basis(models_cfg, priced, calibration),
     )
 
 
