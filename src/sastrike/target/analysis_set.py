@@ -307,6 +307,21 @@ def _is_binary(path: Path) -> bool:
     return b"\x00" in chunk
 
 
+def is_text_file_in_target(root: Path, rel_path: str) -> bool:
+    """True when `rel_path` is a regular text file that really lives under `root`.
+
+    The check for reading a file the analysis set left out (the secret scan does). Such an entry was
+    not always sniffed for binary content, because the exclude rules are matched first, and it can be
+    a link that points outside the target, which must never be followed."""
+    try:
+        resolved = (Path(root) / rel_path).resolve(strict=True)
+        if not _is_within(resolved, Path(root).resolve()) or not resolved.is_file():
+            return False
+    except OSError:
+        return False
+    return not _is_binary(resolved)
+
+
 def _digest_bytes(path: Path) -> str | None:
     """sha256 hex of the file's raw bytes, streamed. None if it can't be read."""
     h = hashlib.sha256()

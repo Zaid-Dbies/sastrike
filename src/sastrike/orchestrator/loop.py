@@ -22,7 +22,7 @@ from typing import Any
 from sastrike.agents.noop import NoopAgent
 from sastrike.contracts.events import EventKind
 from sastrike.contracts.finding import Finding, FindingStatus
-from sastrike.contracts.index import AnalysisSet, ExclusionReason, Language, ScanMode
+from sastrike.contracts.index import AnalysisSet, ExclusionReason, ScanMode
 from sastrike.governor.budget import BudgetPaused
 from sastrike.governor.calibration import load_calibration, update_calibration
 from sastrike.governor.estimator import CostEstimate, estimate
@@ -46,7 +46,7 @@ from sastrike.redaction.consent import (
 )
 from sastrike.redaction.redactor import Redactor
 from sastrike.redaction.snippets import NOT_IN_ANALYSIS_SET, VIEW_NOT_IN_SET
-from sastrike.target.analysis_set import build_analysis_set, iter_included
+from sastrike.target.analysis_set import build_analysis_set, is_text_file_in_target, iter_included
 from sastrike.target.baseline import load_baseline, update_baseline_from_run
 from sastrike.target.stack_detect import detect_stacks
 from sastrike.validation.validator import validate_and_emit
@@ -412,8 +412,9 @@ async def _step_redaction(run: Run, aset) -> None:
         run.save_checkpoint()
 
     # Secrets both ways: files the model never sees are still scanned for hardcoded secrets.
-    # Secret files (.env, *.pem) get the key=value scanner; other excluded text files (tests, seeders,
-    # migrations, lang, too-large) get the normal line redactor, but nothing is written to redacted/.
+    # Secret files (.env, *.pem) get the secret-file scanner; other excluded text files (tests, seeders,
+    # migrations, lang, too-large, and files in a language that is not analysed: Dockerfile, Terraform,
+    # shell, Java, Go ...) get the normal line redactor, but nothing is written to redacted/.
     scan_reasons = set(run.cfg.analysis_set.secret_scan_excluded_reasons)
     for e in aset.entries:
         if e.included or e.reason is None:
@@ -426,7 +427,10 @@ async def _step_redaction(run: Run, aset) -> None:
         if e.reason == ExclusionReason.SECRET_FILE:
             unit = f"redaction-secret:{e.path}"
             scanner = redactor.scan_secret_file
-        elif e.reason in scan_reasons and e.language != Language.OTHER:
+        elif e.reason in scan_reasons:
+            # Whatever the language. What is skipped is a binary file, and a link that leaves the target.
+            if not is_text_file_in_target(run.target.root, e.path):
+                continue
             unit = f"secret-scan:{e.path}"
             scanner = lambda root, rel: redactor.redact_file(root, rel).redactions
         else:
