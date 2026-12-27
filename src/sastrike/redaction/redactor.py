@@ -55,8 +55,11 @@ def _looks_like_placeholder(value: str) -> bool:
 
 
 # ---------------------------------------------------------------- multi-line private key blocks
+# Any header that names a private key: bare (PKCS#8), RSA, EC, DSA, OPENSSH, ENCRYPTED, and PGP's
+# `PGP PRIVATE KEY BLOCK`. The words before PRIVATE KEY are left open so a new key type is not missed.
+_PRIVATE_KEY_LABEL = r"(?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?"
 _PRIVATE_KEY_BLOCK_RE = re.compile(
-    r"-----BEGIN (?:RSA |EC |OPENSSH |)PRIVATE KEY-----.*?-----END (?:RSA |EC |OPENSSH |)PRIVATE KEY-----",
+    rf"-----BEGIN {_PRIVATE_KEY_LABEL}-----.*?-----END {_PRIVATE_KEY_LABEL}-----",
     re.DOTALL,
 )
 
@@ -68,27 +71,34 @@ _KEY = (
 )
 # One character of a quoted value (no quote, whitespace or backslash) / of an unquoted value (also no
 # brackets, separators or comment marker, so calls, lookups and `${VAR}` never match).
+# In every pattern, runs of whitespace are written so they can be matched one way only: `\s*(?:-\s*)?`,
+# never `\s*-?\s*`. The second form tries every split of a long run of spaces and takes minutes on one.
 _QVALUE = r"[^'\"\s\\]"
 _VALUE = r"[^'\"\s\\()\[\]{},;#]"
 
 # Quoted key (optionally prefixed: DB_PASSWORD, client_secret, $config["api_key"]) with `=>`, `:` or `=`
 # and a quoted value: PHP arrays, JSON, Python dicts. `\\?` before each quote also matches the
 # JSON-escaped form (a tool result is a JSON string), so the router's egress guard sees it too.
+# The look-behind names every character the key's own prefix accepts, so a key is tried once, from
+# where its name starts, and not again from each `_`, `.` or `-` inside it.
 _QUOTED_KEY_RE = re.compile(
-    rf"(?i)(?<![A-Za-z0-9]){_KEY}\\?['\"]?\]?\s*(?:=>|[:=])\s*\\?['\"](?P<secret>{_QVALUE}{{6,}})\\?['\"]"
+    rf"(?i)(?<![A-Za-z0-9_.-]){_KEY}\\?['\"]?\]?\s*(?:=>|[:=])\s*\\?['\"](?P<secret>{_QVALUE}{{6,}})\\?['\"]"
     r"(?!\s*(?:=>|[:=]))"  # a quoted word followed by an operator is the next KEY, not this key's value
 )
 # The two line-anchored patterns below also accept Sastrike's own line prefixes — `12| ` (numbered file
 # views in prompts / read_file) and `path:12: ` (grep) — so the router's egress guard can re-check them.
 _VIEW_PREFIX = r"(?:\d+\|\s?|[\w./-]+:\d+:\s?)?"
-# .env / shell / Dockerfile / compose-list style: SECRET_KEY=abc123, export DB_PASSWORD=..., ENV X=..., - X=...
+# .env / shell / Dockerfile / compose-list style: SECRET_KEY=abc123, export DB_PASSWORD=..., ENV X=...,
+# ARG X=..., - X=... and the compose list item with the whole pair in quotes, - "X=...". Dockerfile
+# instruction names are not case-sensitive, so the three keywords are matched in either case.
 _ENV_STYLE_RE = re.compile(
-    rf"^{_VIEW_PREFIX}\s*(?:-\s*|export\s+|ENV\s+)?[A-Z0-9_]*(?:PASSWORD|PASSWD|PWD|SECRET|TOKEN|_KEY|APIKEY)"
-    rf"\s*=\s*['\"]?(?P<secret>{_VALUE}{{6,}})['\"]?\s*[;,]?\s*(?:#.*)?$"
+    rf"^{_VIEW_PREFIX}\s*(?:-\s*|(?i:export|env|arg)\s+)?['\"]?"
+    r"[A-Z0-9_]*(?:PASSWORD|PASSWD|PWD|SECRET|TOKEN|_KEY|APIKEY)"
+    rf"\s*=\s*['\"]?(?P<secret>{_VALUE}{{6,}})['\"]?\s*(?:[;,]\s*)?(?:#.*)?$"
 )
 # Unquoted YAML: `password: S3cret!`, `POSTGRES_PASSWORD: x` (docker-compose), `- token: x`.
 _YAML_RE = re.compile(
-    rf"(?i)^{_VIEW_PREFIX}\s*-?\s*['\"]?{_KEY}['\"]?\s*:\s*(?P<secret>{_VALUE}{{6,}})\s*(?:#.*)?$"
+    rf"(?i)^{_VIEW_PREFIX}\s*(?:-\s*)?['\"]?{_KEY}['\"]?\s*:\s*(?P<secret>{_VALUE}{{6,}})\s*(?:#.*)?$"
 )
 
 # The three relaxed patterns also match plenty of non-secrets (Laravel validation rules and casts, type
@@ -135,6 +145,11 @@ _ENV_DEFAULT_OR_RE = re.compile(
     rf"|(?:process\.env|\$_ENV|\$_SERVER)\[\s*{_ENV_NAME}\s*\])\s*(?:\|\||\?\?|\bor\b)\s*{_ENV_DEFAULT_VALUE}"
 )
 
+# scheme://user:password@host. The scheme has a length limit (the longest in use, such as
+# `postgresql+psycopg2`, are under 20 characters): without one, every position in a long unbroken run
+# of letters and digits starts its own scan to the end of the run, and one such line takes minutes.
+_DB_URL_RE = re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]{0,30}://[^:/@\s'\"]+:(?P<secret>[^@/\s'\"]+)@")
+
 # (kind, compiled pattern, name of the group holding the exact secret span to replace)
 _LINE_PATTERNS: list[tuple[str, re.Pattern[str], str]] = [
     ("laravel_app_key", re.compile(r"APP_KEY\s*=\s*base64:(?P<secret>[A-Za-z0-9+/=]+)"), "secret"),
@@ -154,11 +169,7 @@ _LINE_PATTERNS: list[tuple[str, re.Pattern[str], str]] = [
         re.compile(r"(?P<secret>eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})"),
         "secret",
     ),
-    (
-        "db_url",
-        re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]*://[^:/@\s'\"]+:(?P<secret>[^@/\s'\"]+)@"),
-        "secret",
-    ),
+    ("db_url", _DB_URL_RE, "secret"),
     (
         "high_entropy_hex",
         re.compile(
@@ -182,7 +193,8 @@ _LINE_PATTERNS: list[tuple[str, re.Pattern[str], str]] = [
     ("generic_password", _YAML_RE, "secret"),
 ]
 
-_DB_URL_RE = re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]*://[^:/@\s'\"]+:(?P<secret>[^@/\s'\"]+)@")
+_FINDING_SNIPPET_MAX = 4000  # the limit on Finding.snippet
+
 _SECRET_KEY_NAME_RE = re.compile(r"(?i)password|passwd|pwd|secret|token|api[_-]?key|apikey|auth")
 
 
@@ -281,7 +293,8 @@ class Redactor:
         return self.redact_text(text, path=rel_path)
 
     def scan_secret_file(self, target_root: Path, rel_path: str) -> list[Redaction]:
-        """Every KEY=VALUE with a non-empty value in a secret file (.env etc) → a redaction.
+        """Every private-key block (a key file: *.pem, *.key, id_rsa) and every KEY=VALUE with a
+        non-empty value (.env etc) in a secret file → a redaction.
 
         The redacted text is never returned — secret files never leave this scan.
         """
@@ -294,7 +307,19 @@ class Redactor:
         redactions: list[Redaction] = []
         line_re = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$")
 
+        key_lines: set[int] = set()
+        for m in _PRIVATE_KEY_BLOCK_RE.finditer(text):
+            first = text.count("\n", 0, m.start()) + 1
+            last = text.count("\n", 0, m.end()) + 1
+            placeholder = self._record("private_key_block", m.group(0), rel_path, first, redactions)
+            redactions[-1].in_secret_file = True
+            for line_no in range(first, last + 1):
+                self._line_cache[(rel_path, line_no)] = placeholder
+                key_lines.add(line_no)
+
         for line_no, raw_line in enumerate(text.split("\n"), start=1):
+            if line_no in key_lines:
+                continue  # a base64 line ending in "==" would otherwise read as NAME=value
             stripped = raw_line.strip()
             if not stripped or stripped.startswith("#"):
                 continue
@@ -387,7 +412,8 @@ class Redactor:
                     severity=severity,
                     confidence=Confidence.HIGH,
                     location=Location(path=r.path, start_line=r.line),
-                    snippet=snippet,
+                    # Cut like every other engine's snippet: a minified file is one very long line.
+                    snippet=snippet[:_FINDING_SNIPPET_MAX],
                     run_id=run_id,
                     stack=None,
                 )
