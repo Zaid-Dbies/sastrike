@@ -64,6 +64,53 @@ def test_resolve_handler_invokable(db: CodeIndexDB) -> None:
     assert sym is not None and sym.id == "m1"
 
 
+def _seed_controller_as_indexed(db: CodeIndexDB) -> None:
+    """The shape a real Laravel index has: tree-sitter records the class with kind `class` and no
+    methods under it, php-parser records the same class with kind `controller` and owns the methods."""
+    qn = "App\\Http\\Controllers\\Api\\EventController"
+    ts_class = _sym("ts-cls", "EventController", qn, file="app/Api/EventController.php", line=10)
+    pp_class = _sym("pp-cls", "EventController", qn, kind=SymbolKind.CONTROLLER, file="app/Api/EventController.php",
+                    line=10).model_copy(update={"parser": "php-parser"})
+    method = _sym("pp-m", "index", f"{qn}::index", kind=SymbolKind.METHOD, file="app/Api/EventController.php",
+                  line=12, parent_id="pp-cls").model_copy(update={"parser": "php-parser"})
+    db.upsert_symbols([ts_class, pp_class, method])
+
+
+def test_resolve_handler_when_class_is_indexed_by_two_parsers(db: CodeIndexDB) -> None:
+    _seed_controller_as_indexed(db)
+    sym = resolve_handler(db, "EventController@index")
+    assert sym is not None and sym.id == "pp-m"
+
+
+def test_resolve_handler_finds_class_recorded_only_as_controller(db: CodeIndexDB) -> None:
+    cls = _sym("cls1", "UserController", "App\\Http\\Controllers\\UserController", kind=SymbolKind.CONTROLLER,
+               file="app/UserController.php")
+    method = _sym("m1", "show", "App\\Http\\Controllers\\UserController::show", kind=SymbolKind.METHOD,
+                  file="app/UserController.php", line=10, parent_id="cls1")
+    db.upsert_symbols([cls, method])
+    sym = resolve_handler(db, "UserController@show")
+    assert sym is not None and sym.id == "m1"
+
+
+def test_resolve_handler_bare_class_string_is_invokable(db: CodeIndexDB) -> None:
+    cls = _sym("cls1", "FileUploader", "App\\Http\\Controllers\\Api\\FileUploader", file="app/FileUploader.php")
+    invoke = _sym("m1", "__invoke", "App\\Http\\Controllers\\Api\\FileUploader::__invoke",
+                  kind=SymbolKind.METHOD, file="app/FileUploader.php", line=12, parent_id="cls1")
+    db.upsert_symbols([cls, invoke])
+    sym = resolve_handler(db, "FileUploader")
+    assert sym is not None and sym.id == "m1"
+
+
+def test_resolve_handler_does_not_guess_between_same_named_controllers(db: CodeIndexDB) -> None:
+    for i, ns in enumerate(("App\\Http\\Controllers", "App\\Http\\Controllers\\Admin")):
+        cls = _sym(f"cls{i}", "ReportController", f"{ns}\\ReportController", kind=SymbolKind.CONTROLLER,
+                   file=f"app/{i}/ReportController.php")
+        method = _sym(f"m{i}", "index", f"{ns}\\ReportController::index", kind=SymbolKind.METHOD,
+                      file=f"app/{i}/ReportController.php", line=9, parent_id=f"cls{i}")
+        db.upsert_symbols([cls, method])
+    assert resolve_handler(db, "ReportController@index") is None
+
+
 def test_route_dispatch_edge_created(db: CodeIndexDB) -> None:
     _seed_controller(db)
     route = Route(

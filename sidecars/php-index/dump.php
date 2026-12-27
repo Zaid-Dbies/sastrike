@@ -1,6 +1,6 @@
 <?php
 /**
- * Sastrike PHP sidecar — symbol/reference/taint/route/middleware dump.
+ * Sastrike PHP sidecar — symbol/reference/taint/route/middleware/route_file dump.
  *
  * Usage: php dump.php --root=/target --files=/out/files.txt --out=/out/dump.jsonl
  *
@@ -16,6 +16,7 @@ use Sastrike\PhpIndex\Indexer;
 use Sastrike\PhpIndex\MiddlewareParser;
 use Sastrike\PhpIndex\PatternMatcher;
 use Sastrike\PhpIndex\RouteParser;
+use Sastrike\PhpIndex\RoutingConfigParser;
 use Sastrike\PhpIndex\Util;
 use PhpParser\NodeTraverser;
 use PhpParser\NodeVisitor\NameResolver;
@@ -92,6 +93,10 @@ foreach ($lines as $rel) {
         if (str_ends_with($relForOutput, 'bootstrap/app.php') || str_ends_with($relForOutput, 'Http/Kernel.php')) {
             $mp = new MiddlewareParser($out, $relForOutput);
             $mp->walk($ast);
+        }
+        if (str_ends_with($relForOutput, 'bootstrap/app.php')) {
+            $rc = new RoutingConfigParser($out, $relForOutput);
+            $rc->walk($ast);
         }
     } catch (\Throwable $e) {
         Util::emit($out, ['t' => 'error', 'file' => $relForOutput, 'message' => $e->getMessage()]);

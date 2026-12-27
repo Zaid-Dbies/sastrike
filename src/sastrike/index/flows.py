@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import re
 
-from sastrike.contracts.codeindex import EdgeKind, Flow, FlowEdge, ReferenceKind, Symbol
+from sastrike.contracts.codeindex import EdgeKind, Flow, FlowEdge, ReferenceKind, Symbol, SymbolKind
 from sastrike.contracts.finding import Confidence
 from sastrike.index.db import CodeIndexDB
 from sastrike.index.ids import edge_id, flow_id
@@ -31,6 +31,12 @@ _ENGINE = "index-heuristic"
 _AT_HANDLER = re.compile(r"^([\w\\]+)@(\w+)$")
 _ARRAY_HANDLER = re.compile(r"\[\s*([\w\\]+)\s*::\s*class\s*,\s*['\"](\w+)['\"]\s*\]")
 _INVOKABLE = re.compile(r"^([\w\\]+)\s*::\s*class$")
+# A bare class string ('FileUploader'): how Laravel 5-7 route files name an invokable controller.
+_BARE_CLASS = re.compile(r"^[\w\\]+$")
+_INVOKE = "__invoke"
+# php-parser records a class by its Laravel role where it has one, so a handler's class is not
+# always kind `class`.
+_HANDLER_CLASS_KINDS = (SymbolKind.CLASS, SymbolKind.CONTROLLER)
 
 
 def _simple(name: str) -> str:
@@ -38,28 +44,39 @@ def _simple(name: str) -> str:
 
 
 def _find_class(db: CodeIndexDB, class_name: str) -> Symbol | None:
-    simple = _simple(class_name)
+    """The indexed class a name refers to: by exact qualified name, else the one class whose
+    qualified name ends with the name as written. Same-named classes in different namespaces are
+    never guessed between."""
     sym = db.symbol_by_qualified_name(class_name)
     if sym is not None:
         return sym
-    candidates = [s for s in db.symbols(kind="class", name_like=simple) if s.name == simple]
-    if len(candidates) == 1:
-        return candidates[0]
-    for s in candidates:
-        if s.qualified_name.endswith(f"\\{simple}") or s.qualified_name == simple:
-            return s
-    return candidates[0] if candidates else None
+    written = class_name.lstrip("\\")
+    simple = _simple(written)
+    by_qn: dict[str, Symbol] = {}
+    for kind in _HANDLER_CLASS_KINDS:
+        for s in db.symbols(kind=kind, name_like=simple):
+            if s.name == simple and (s.qualified_name == written or s.qualified_name.endswith(f"\\{written}")):
+                by_qn.setdefault(s.qualified_name, s)
+    if len(by_qn) == 1:
+        return next(iter(by_qn.values()))
+    if by_qn:
+        log.info("index.flows.ambiguous_class", name=class_name, candidates=len(by_qn))
+    return None
 
 
 def _find_method(db: CodeIndexDB, class_sym: Symbol, method_name: str) -> Symbol | None:
+    """A class can be indexed twice (tree-sitter and php-parser each record it, with different
+    ids), so a method belongs to it by qualified name as well as by parent id."""
+    wanted_qn = f"{class_sym.qualified_name}::{method_name}"
     for s in db.symbols(kind="method", file=class_sym.location.path):
-        if s.parent_id == class_sym.id and s.name == method_name:
+        if s.name == method_name and (s.parent_id == class_sym.id or s.qualified_name == wanted_qn):
             return s
     return None
 
 
 def resolve_handler(db: CodeIndexDB, handler_raw: str) -> Symbol | None:
-    """Resolve a Route.handler_raw ('X@show', [X::class,'show'], 'X::class' invokable) to a symbol."""
+    """Resolve a Route.handler_raw ('X@show', [X::class,'show'], 'X::class' or bare 'X' invokable) to
+    a symbol."""
     m = _AT_HANDLER.match(handler_raw.strip())
     if m:
         cls = _find_class(db, m.group(1))
@@ -71,7 +88,10 @@ def resolve_handler(db: CodeIndexDB, handler_raw: str) -> Symbol | None:
     m = _INVOKABLE.match(handler_raw.strip())
     if m:
         cls = _find_class(db, m.group(1))
-        return _find_method(db, cls, "__invoke") if cls else None
+        return _find_method(db, cls, _INVOKE) if cls else None
+    if _BARE_CLASS.match(handler_raw.strip()):
+        cls = _find_class(db, handler_raw.strip())
+        return _find_method(db, cls, _INVOKE) if cls else None
     return None
 
 

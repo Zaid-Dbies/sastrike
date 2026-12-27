@@ -423,7 +423,7 @@ final class Indexer extends NodeVisitorAbstract
     private function emitRef(string $kind, ?string $fromQn, string $targetName, Node $node, array $args = [], array $extraAttrs = []): void
     {
         [$line, $col] = $this->pos($node);
-        Util::emit($this->out, [
+        $record = [
             't' => 'ref',
             'kind' => $kind,
             'from_qn' => $fromQn,
@@ -433,7 +433,13 @@ final class Indexer extends NodeVisitorAbstract
             'col' => $col,
             'args_summary' => $args ? Util::argsSummary($args, $this->src) : null,
             'attrs' => $extraAttrs,
-        ]);
+        ];
+        // args_summary is the first argument only. The rest is kept apart, and only where there is
+        // one, e.g. the ['except' => [...]] of $this->middleware('auth', ['except' => [...]]).
+        if (count($args) > 1) {
+            $record['args_rest'] = Util::argsRest($args, $this->src);
+        }
+        Util::emit($this->out, $record);
     }
 
     private function emitTaint(array $pattern, Node $node, ?string $fromQn): void
