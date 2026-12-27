@@ -62,6 +62,16 @@ _REF_KIND_MAP: dict[str, ReferenceKind] = {
 }
 
 
+@dataclass(frozen=True)
+class RouteFileGroup:
+    """What a Laravel 11+ bootstrap/app.php `->withRouting(web: ..., api: ...)` wraps one whole
+    route file in."""
+
+    route_file: str  # path in the target, e.g. 'routes/api.php' or 'backend/routes/api.php'
+    prefix: str | None  # URL prefix without surrounding slashes; None when it is not a literal string
+    middleware: tuple[str, ...] = ()
+
+
 @dataclass
 class DumpParse:
     symbols: list[Symbol] = field(default_factory=list)
@@ -76,6 +86,14 @@ class DumpParse:
     qn_index: dict[tuple[str, str], str] = field(default_factory=dict)
     # (file, qualified_name) -> the raw dump.php attrs dict, for Laravel-specific semantics.
     symbol_meta: dict[tuple[str, str], dict] = field(default_factory=dict)
+    # route id -> the controller namespace its enclosing Route::namespace()/group(['namespace' => ..])
+    # groups apply (relative to whatever RouteServiceProvider applies to the whole file). Only
+    # routes inside such a group have an entry.
+    route_namespace: dict[str, str] = field(default_factory=dict)
+    route_file_groups: list[RouteFileGroup] = field(default_factory=list)
+    # reference id -> the text of a call's arguments after the first (Reference.args_summary is the
+    # first argument only). Only calls with more than one argument have an entry.
+    more_arguments: dict[str, str] = field(default_factory=dict)
 
 
 def parse_dump_jsonl(
@@ -119,6 +137,8 @@ def parse_dump_jsonl(
                 _handle_route(rec, stack, out)
             elif t == "middleware":
                 _handle_middleware(rec, out)
+            elif t == "route_file":
+                _handle_route_file(rec, out)
             elif t == "error":
                 out.errors += 1
                 out.coverage.append(
@@ -185,6 +205,9 @@ def _handle_ref(rec: dict, stack: Stack, out: DumpParse) -> None:
         args_summary=rec.get("args_summary"),
     )
     out.references.append(ref)
+    args_rest = rec.get("args_rest")
+    if isinstance(args_rest, str):
+        out.more_arguments[ref.id] = args_rest
 
 
 def _handle_taint(rec: dict, stack: Stack, out: DumpParse) -> None:
@@ -231,6 +254,24 @@ def _handle_route(rec: dict, stack: Stack, out: DumpParse) -> None:
         auth_required=None,
     )
     out.routes.append(route)
+    group_namespace = rec.get("namespace")
+    if isinstance(group_namespace, str) and group_namespace:
+        out.route_namespace[rid] = group_namespace
+
+
+def _handle_route_file(rec: dict, out: DumpParse) -> None:
+    route_file = rec.get("route_file")
+    if not isinstance(route_file, str) or not route_file:
+        return
+    prefix = rec.get("prefix")
+    middleware = rec.get("middleware") or []
+    out.route_file_groups.append(
+        RouteFileGroup(
+            route_file=route_file,
+            prefix=prefix.strip("/") if isinstance(prefix, str) else None,
+            middleware=tuple(m for m in middleware if isinstance(m, str)),
+        )
+    )
 
 
 def _handle_middleware(rec: dict, out: DumpParse) -> None:

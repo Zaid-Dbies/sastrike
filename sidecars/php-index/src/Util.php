@@ -90,6 +90,16 @@ final class Util
         return mb_substr($text, 0, 200);
     }
 
+    /** The arguments after the first as source text, joined by ", " and truncated to 200 chars. */
+    public static function argsRest(array $args, string $src): string
+    {
+        $parts = [];
+        foreach (array_slice($args, 1) as $arg) {
+            $parts[] = $arg instanceof Node\Arg ? self::snippetOf($arg->value, $src, 200) : '...';
+        }
+        return mb_substr(implode(', ', $parts), 0, 200);
+    }
+
     /** Raw source snippet for a node (single or multi-line), truncated. */
     public static function snippetOf(?Node $node, string $src, int $max = 1000): string
     {

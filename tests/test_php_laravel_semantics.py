@@ -36,9 +36,19 @@ async def test_route_handler_resolution_and_auth(ctx):
     assert preview.handler_symbol_id is not None
     assert preview.auth_required is True
 
-    sanctum_store = next(r for r in result.routes if r.path == "/posts" and "POST" in r.methods)
+    # routes/api.php is the `api:` file of bootstrap/app.php's withRouting(), so it answers under /api
+    sanctum_store = next(r for r in result.routes if r.path == "/api/posts" and "POST" in r.methods)
+    assert sanctum_store.location.path == "routes/api.php"
     assert sanctum_store.auth_required is True
     assert sanctum_store.handler_symbol_id is not None
+    assert sanctum_store.middleware == ["api", "auth:sanctum"]
+
+
+async def test_web_routes_keep_their_paths_and_gain_the_web_group(ctx):
+    result = await LaravelAdapter().run(ctx)
+    reindex = next(r for r in result.routes if r.path == "/admin/reindex")
+    assert reindex.location.path == "routes/web.php"
+    assert reindex.middleware == ["web"]
 
 
 async def test_route_model_binding(ctx):

@@ -27,7 +27,7 @@ final class RouteParser
 
     public function walkStmts(array $stmts, array $ctx = []): void
     {
-        $ctx += ['prefix' => '', 'middleware' => [], 'name' => '', 'domain' => null, 'controller' => null];
+        $ctx += ['prefix' => '', 'middleware' => [], 'name' => '', 'domain' => null, 'controller' => null, 'namespace' => ''];
         foreach ($stmts as $stmt) {
             if ($stmt instanceof Stmt\Expression) {
                 $this->walkExpr($stmt->expr, $ctx);
@@ -85,6 +85,8 @@ final class RouteParser
         $name = $ctx['name'];
         $domain = $ctx['domain'];
         $controller = $ctx['controller'];
+        $namespace = $ctx['namespace'];
+        $actionHandler = null;
         $wheres = [];
         $groupClosure = null;
 
@@ -126,8 +128,9 @@ final class RouteParser
             } elseif ($m === 'name') {
                 $name .= Util::literalString($args[0]->value ?? null) ?? '';
             } elseif ($m === 'prefix') {
-                $seg = Util::literalString($args[0]->value ?? null) ?? '';
-                $prefix = $prefix ? rtrim($prefix, '/') . '/' . ltrim($seg, '/') : $seg;
+                $prefix = self::joinPrefix($prefix, Util::literalString($args[0]->value ?? null) ?? '');
+            } elseif ($m === 'namespace') {
+                $namespace = self::joinNamespace($namespace, Util::literalString($args[0]->value ?? null));
             } elseif ($m === 'domain') {
                 $domain = Util::literalString($args[0]->value ?? null);
             } elseif ($m === 'controller') {
@@ -144,18 +147,64 @@ final class RouteParser
                 }
             } elseif ($m === 'group') {
                 $groupClosure = $args[0]->value ?? null;
+                if ($groupClosure instanceof Expr\Array_) {
+                    // Route::group(['prefix' => .., 'middleware' => .., 'namespace' => ..], function () {...}):
+                    // the array holds the group's attributes and the routes are in the second argument.
+                    $attrs = self::keyedItems($groupClosure);
+                    if (isset($attrs['prefix'])) {
+                        $prefix = self::joinPrefix($prefix, Util::literalString($attrs['prefix']) ?? '');
+                    }
+                    if (isset($attrs['middleware'])) {
+                        $middleware = array_merge($middleware, Util::stringArray($attrs['middleware']));
+                    }
+                    if (isset($attrs['namespace'])) {
+                        $namespace = self::joinNamespace($namespace, Util::literalString($attrs['namespace']));
+                    }
+                    if (isset($attrs['as'])) {
+                        $name .= Util::literalString($attrs['as']) ?? '';
+                    }
+                    if (isset($attrs['domain'])) {
+                        $domain = Util::literalString($attrs['domain']);
+                    }
+                    $groupClosure = $args[1]->value ?? null;
+                }
             }
         }
 
-        $newCtx = ['prefix' => $prefix, 'middleware' => $middleware, 'name' => $name, 'domain' => $domain, 'controller' => $controller];
+        // Route::get('/x', ['uses' => 'C@m', 'middleware' => .., 'as' => ..]): the second argument is an
+        // action array, not a [Class::class, 'method'] pair.
+        if ($verb !== null && $handlerNode instanceof Expr\Array_) {
+            $action = self::keyedItems($handlerNode);
+            if ($action !== []) {
+                if (isset($action['middleware'])) {
+                    $middleware = array_merge($middleware, Util::stringArray($action['middleware']));
+                }
+                if (isset($action['as'])) {
+                    $name .= Util::literalString($action['as']) ?? '';
+                }
+                $actionHandler = $action['uses'] ?? null;
+                if ($actionHandler === null) {
+                    // ['middleware' => .., function () {...}] keeps its closure as the one unkeyed item.
+                    foreach ($handlerNode->items as $item) {
+                        if ($item !== null && $item->key === null) {
+                            $actionHandler = $item->value;
+                            break;
+                        }
+                    }
+                }
+                $handlerNode = $actionHandler;
+            }
+        }
+
+        $newCtx = [
+            'prefix' => $prefix, 'middleware' => $middleware, 'name' => $name, 'domain' => $domain,
+            'controller' => $controller, 'namespace' => $namespace,
+        ];
 
         if ($groupClosure !== null) {
             if ($groupClosure instanceof Expr\Closure || $groupClosure instanceof Expr\ArrowFunction) {
                 $body = $groupClosure instanceof Expr\Closure ? $groupClosure->stmts : [new Stmt\Return_($groupClosure->expr)];
                 $this->walkStmts($body, $newCtx);
-            } elseif ($groupClosure instanceof Expr\Array_) {
-                // legacy Route::group(['prefix'=>..,'middleware'=>..], function(){...}) already parsed above via chain,
-                // nothing further to do for the array itself.
             }
             return;
         }
@@ -185,9 +234,47 @@ final class RouteParser
             'params' => $params,
             'domain' => $domain,
             'group_prefix' => $prefix ?: null,
+            'namespace' => $namespace !== '' ? $namespace : null,
             'wheres' => $wheres,
             'verb_kind' => $verb,
         ]);
+    }
+
+    private static function joinPrefix(string $prefix, string $seg): string
+    {
+        return $prefix ? rtrim($prefix, '/') . '/' . ltrim($seg, '/') : $seg;
+    }
+
+    /**
+     * Laravel's own rule for nested group namespaces: a leading backslash replaces the outer
+     * namespace, anything else is appended to it. A namespace that is not a literal string leaves
+     * the outer one as it was.
+     */
+    private static function joinNamespace(string $outer, ?string $inner): string
+    {
+        if ($inner === null || $inner === '') {
+            return $outer;
+        }
+        if ($outer === '' || str_starts_with($inner, '\\')) {
+            return trim($inner, '\\');
+        }
+        return trim($outer, '\\') . '\\' . trim($inner, '\\');
+    }
+
+    /** @return array<string, Node> the string-keyed items of an array literal, by key */
+    private static function keyedItems(Expr\Array_ $array): array
+    {
+        $out = [];
+        foreach ($array->items as $item) {
+            if ($item === null || $item->key === null) {
+                continue;
+            }
+            $key = Util::literalString($item->key);
+            if ($key !== null) {
+                $out[$key] = $item->value;
+            }
+        }
+        return $out;
     }
 
     private function describeHandler($node, ?string $controller, string $verb): string
